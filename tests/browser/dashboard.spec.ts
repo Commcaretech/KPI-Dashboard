@@ -3,6 +3,23 @@ import { test, expect } from "@playwright/test";
 test.skip(!!process.env.TEST_DATABASE,"Run these checks against the empty preview.");
 test.setTimeout(120_000);
 
+test("the default workspace opens directly and keeps staff endpoints disabled", async ({page}) => {
+  await page.goto("/");
+  await expect(page.getByRole("heading",{name:"Project APRIL",exact:true})).toBeVisible();
+  await expect(page.locator('input[type="password"]')).toHaveCount(0);
+  await page.getByRole("button",{name:"Workspace"}).click();
+  await expect(page.getByRole("button",{name:"Data Management"})).toHaveCount(0);
+  expect((await page.request.get("/api/dashboard?project=lharmoni")).status()).toBe(200);
+  for (const action of ["records","record-export","history","settings"]) {
+    expect((await page.request.get("/api/" + action + "?project=april")).status()).toBe(403);
+  }
+  for (const action of ["record","columns","preview","import","settings"]) {
+    expect((await page.request.post("/api/" + action + "?project=april")).status()).toBe(403);
+  }
+  expect((await page.request.post("/api/signin")).status()).toBe(404);
+  expect((await page.request.post("/api/signout")).status()).toBe(404);
+});
+
 test("empty executive dashboard, filters, themes, presentation and PDF", async ({ page }) => {
   const errors: string[] = [];
   page.on("pageerror", error => errors.push(error.message));

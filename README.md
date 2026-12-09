@@ -4,21 +4,20 @@ A management dashboard for Project APRIL and Project L’Harmoni at Buddhist Com
 
 ## Run locally
 
-Use Node.js 22 or later. Run `npm install` and `npm run dev`, then open http://localhost:3000. Without a database, development mode provides a read-only empty dashboard preview with both projects. Production requires an authenticated account and a PostgreSQL connection.
+Use Node.js 22 or later. Run `npm install` and `npm run dev`, then open http://localhost:3000. Both dashboards open directly. Without a database, the app shows an empty, read-only preview.
 
 1. Copy `.env.example` to `.env.local`.
-2. Set `DATABASE_URL` to a PostgreSQL connection string. For Neon, use its pooled URL for the app. Optionally set `DIRECT_DATABASE_URL` for migrations and account administration.
+2. Set `DATABASE_URL` to a PostgreSQL connection string. For Neon, use its pooled URL for the app. Optionally set `DIRECT_DATABASE_URL` for migrations.
 3. Run `npm run migrate` to apply [db/001_initial.sql](db/001_initial.sql). The same file can be run in the Neon SQL Editor.
-4. Run `npm run account -- your.username admin april,lharmoni`. Enter a strong password when prompted. The command creates or updates an account and revokes its earlier sessions. Select the assigned project or both.
-5. Run `npm run dev` and sign in.
+4. For local staff tools, set `AAC_PRIVATE_WORKSPACE=1` and start or restart `npm run dev`.
 
 Use `npm.cmd` in Windows PowerShell if script execution policy blocks `npm`.
 
-## Roles and maintenance
+## Staff tools and maintenance
 
-- **Administrator** manages the authorised project's records, imports and methodology. Run the account CLI in a trusted administration environment to provision users, change scope or rotate passwords.
-- **Project Staff** can import, enter and correct records, and export filtered records for their authorised projects.
-- **Management Viewer** can view aggregate dashboards and executive reports for authorised projects.
+- The default workspace provides aggregate dashboards and executive reports for both projects.
+- With `AAC_PRIVATE_WORKSPACE=1` and a database configured, everyone who can reach the deployment can manage both projects, including imports, assessment records, record exports and methodology. Enable this setting only on localhost or a deployment whose URLs are all restricted to staff through hosting or network controls.
+- New audit entries identify the private workspace. Existing entries retain the original actor names.
 - Record changes retain an audit entry. Imports keep transactional run history. Original AI predictions are retained and cannot be edited through the app. Staff assessments link to a specific prediction and store their own result.
 - Project membership uses the exact Member ID. Preserve leading zeros by formatting Excel ID cells as text. Centre filters use the current centre in each project's registry.
 
@@ -49,14 +48,15 @@ The header supports light and dark modes, four manual presentation pages when bo
 
 ## Deploy on Vercel
 
-1. Create an organisation-managed PostgreSQL database, apply [db/001_initial.sql](db/001_initial.sql), and provision accounts through the CLI in a trusted environment.
+1. Create an organisation-managed PostgreSQL database and apply [db/001_initial.sql](db/001_initial.sql).
 2. Import the repository into Vercel with the root directory set to the folder containing `package.json` and [vercel.json](vercel.json). The configuration selects the Next.js framework preset, runs `npm run build`, and uses the framework's default output directory. For an existing Vercel project, select **Next.js** under **Framework Preset** and turn off any **Output Directory** override. Set `DATABASE_URL` as a server-side environment variable for the relevant environment. Keep the production database connection out of preview deployments unless explicitly required.
-3. Deploy, sign in over HTTPS and verify project permissions, an approved synthetic test import in a separate environment, and report generation.
-4. Have the organisation confirm access, hosting region, retention, backup and data-handling policies before entering real assessment records. Keep credentials out of version control.
+3. For staff tools, protect every deployment URL that can reach the workspace, including the production domain, before setting `AAC_PRIVATE_WORKSPACE=1`. See [Vercel Deployment Protection](https://vercel.com/docs/deployment-protection). Leave the setting off for public deployments.
+4. Deploy and verify dashboards and reports. Test imports and record access on a separate private deployment with synthetic data.
+5. Have the organisation confirm access, hosting region, retention, backup and data-handling policies before entering real assessment records. Keep credentials out of version control.
 
 ## Verification and operating limits
 
-Run `npm run lint`, `npm run typecheck`, `npm test` and `npm run build`. For browser tests, run `npx playwright install chromium` and `npx playwright test`. Set `TEST_BROWSER_CHANNEL=msedge` to test with a locally installed Edge browser. Browser tests use the empty development preview by default. For the authenticated suite, set `TEST_DATABASE_URL` to a fresh, disposable PostgreSQL database and run `node tests/db-server.mjs` in a separate terminal. Set `TEST_DATABASE=1` and `TEST_BASE_URL=http://127.0.0.1:3101`, then run `npx playwright test tests/browser/database.spec.ts --workers=1`. The helper applies the migration and creates synthetic test accounts in the empty database.
+Run `npm run lint`, `npm run typecheck`, `npm test` and `npm run build`. For browser tests, run `npx playwright install chromium` and `npx playwright test`. Set `TEST_BROWSER_CHANNEL=msedge` to test with a locally installed Edge browser. Browser tests use the empty preview by default. For the private-workspace suite, set `TEST_DATABASE_URL` to a fresh, disposable PostgreSQL database and run `node tests/db-server.mjs` in a separate terminal. Set `TEST_DATABASE=1` and `TEST_BASE_URL=http://127.0.0.1:3101`, then run `npx playwright test tests/browser/database.spec.ts --workers=1`. The helper applies the migration and enables the private workspace on localhost.
 
-The calculation model runs on the server and caches aggregate responses for five minutes with immediate project invalidation after imports and edits. The database filters records by project and paginates detailed views. The calculation layer still reads the requested project's source rows on a cache miss. Very large production datasets may need SQL pre-aggregation. Accounts are provisioned by CLI. SSO, in-app account lifecycle management and hosted deployment verification are outside this implementation.
+The calculation model runs on the server and caches aggregate responses for five minutes with immediate project invalidation after imports and edits. The database filters records by project and paginates detailed views. The calculation layer still reads the requested project's source rows on a cache miss. Very large production datasets may need SQL pre-aggregation.
 

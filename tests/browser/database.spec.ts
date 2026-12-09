@@ -6,11 +6,8 @@ import { readFile } from "node:fs/promises";
 test.skip(!process.env.TEST_DATABASE,"Start the isolated PostgreSQL test server first.");
 test.setTimeout(120_000);
 
-test("staff can review and import CSV and Excel, correct a record and see consistent KPIs", async ({page}) => {
+test("the private workspace supports staff operations without signing in", async ({page}) => {
   await page.goto("/");
-  await page.getByLabel("Username").fill("test-admin");
-  await page.getByLabel("Password").fill("Local Browser Test 2026");
-  await page.getByRole("button",{name:"Sign in"}).click();
   await expect(page.getByRole("heading",{name:"Project APRIL",exact:true})).toBeVisible();
   await page.getByRole("button",{name:"Workspace"}).click();
   await page.getByRole("button",{name:"Data Management"}).click();
@@ -67,13 +64,11 @@ test("staff can review and import CSV and Excel, correct a record and see consis
   expect(reportRows.find(row => row[0] === "Senior Onboarding")?.slice(1,6)).toEqual(["0","1,000 seniors",0,1000,"Below target"]);
 });
 
-test("viewers cannot access records or other projects",async ({page}) => {
+test("the private workspace opens both projects and has no account routes",async ({page}) => {
   await page.goto("/");
-  await page.getByLabel("Username").fill("test-viewer");
-  await page.getByLabel("Password").fill("Local Browser Test 2026");
-  await page.getByRole("button",{name:"Sign in"}).click();
   await expect(page.getByRole("heading",{name:"Project APRIL",exact:true})).toBeVisible();
-  await expect(page.getByRole("button",{name:"Project L’Harmoni"})).toHaveCount(0);
-  expect((await page.request.get("/api/records?project=april")).status()).toBe(403);
-  expect((await page.request.get("/api/dashboard?project=lharmoni")).status()).toBe(403);
+  await expect(page.getByRole("button",{name:"Project L’Harmoni"})).toBeVisible();
+  expect((await page.request.get("/api/records?project=april")).status()).toBe(200);
+  expect((await page.request.post("/api/signin")).status()).toBe(404);
+  expect((await page.request.post("/api/signout")).status()).toBe(404);
 });

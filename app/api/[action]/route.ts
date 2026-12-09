@@ -1,6 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getAccess, signIn, signOut } from "@/lib/auth";
-import { getDashboard, getMethods, invalidate, isDataset, localPreview, scopeFrom, sql } from "@/lib/db";
+import { getDashboard, getMethods, invalidate, isDataset, privateWorkspaceEnabled, scopeFrom, sql } from "@/lib/db";
 import { mapSheet, previewToken, readSheet, runImport, saveRecord } from "@/lib/imports";
 import { datasetNames, projectDatasets, type Dataset, type ImportDataset, type Project, type Row } from "@/lib/model";
 import { settingsSchema } from "@/lib/settings";
@@ -9,6 +8,8 @@ export const runtime = "nodejs";
 const headers = { "Cache-Control": "private, no-store" };
 const json = (value: unknown, status = 200) => NextResponse.json(value, { status, headers });
 const denied = () => json({ error: "Access denied." }, 403);
+const unknown = () => json({ error: "Unknown request." }, 404);
+const workspaceActor = "Private workspace";
 type Context = { params: Promise<{ action: string }> };
 function projectFrom(req: NextRequest): Project | null {
   const project = req.nextUrl.searchParams.get("project");
@@ -50,22 +51,22 @@ const csvCell = (value: string | number | boolean) => {
 };
 export async function GET(req: NextRequest, context: Context) {
   const { action } = await context.params;
-  const access = await getAccess();
+  if (!["dashboard", "history", "settings", "records", "record-export"].includes(action)) return unknown();
   const project = projectFrom(req);
-  if (!access || !project || !access.projects.includes(project)) return denied();
+  if (!project) return json({ error: "Choose a valid project." }, 400);
   if (action === "dashboard") {
     let scope;
     try { scope = scopeFrom(req.nextUrl.searchParams); }
     catch (error) { return json({ error: errorMessage(error) }, 400); }
     return json(await getDashboard(project, scope));
   }
-  if (!sql || access.role === "viewer") return denied();
+  if (!sql || !privateWorkspaceEnabled) return denied();
   if (action === "history") {
     const rows = await sql`SELECT id::text, filename, dataset, imported_at, saved, failed, duplicates
       FROM import_history WHERE project = ${project} ORDER BY imported_at DESC LIMIT 100`;
     return json(rows);
   }
-  if (action === "settings") return access.role === "admin" ? json(await getMethods(project)) : denied();
+  if (action === "settings") return json(await getMethods(project));
   const kind = req.nextUrl.searchParams.get("kind") || "assessment";
   if (!isDataset(kind) || !projectDatasets[project].includes(kind)) return json({ error: "Invalid dataset." }, 400);
   if (action === "records" || action === "record-export") {
@@ -80,38 +81,27 @@ export async function GET(req: NextRequest, context: Context) {
     const keys = [...new Set(rows.flatMap(row => Object.keys(row.values)))];
     const payload = [["Record ID","Member ID","Date", ...keys], ...rows.map(row =>
       [row.id,row.memberId,row.date,...keys.map(key => row.values[key] ?? "")])].map(row => row.map(csvCell).join(",")).join("\r\n");
-    await sql`INSERT INTO audit_log (project,actor,action,kind,record_id) VALUES (${project},${access.username},'export',${kind},${String(rows.length)})`;
+    await sql`INSERT INTO audit_log (project,actor,action,kind,record_id) VALUES (${project},${workspaceActor},'export',${kind},${String(rows.length)})`;
     return new NextResponse(payload, { headers: { ...headers, "Content-Type": "text/csv; charset=utf-8", "Content-Disposition": "attachment; filename=filtered-records.csv" } });
   }
-  return json({ error: "Unknown request." }, 404);
+  return unknown();
 }
 
 export async function POST(req: NextRequest, context: Context) {
   const { action } = await context.params;
+  if (!["settings", "record", "columns", "preview", "import"].includes(action)) return unknown();
+  if (!sql || !privateWorkspaceEnabled) return denied();
   const origin = req.headers.get("origin");
   const fetchSite = req.headers.get("sec-fetch-site");
   if (fetchSite && fetchSite !== "same-origin") return denied();
-  // Form navigations can send an opaque Origin under the no-referrer policy.
   if (origin && origin !== "null") {
     const originHost = URL.canParse(origin) ? new URL(origin).host : "";
     if (!originHost || (originHost !== req.headers.get("host") && originHost !== req.nextUrl.host)) return denied();
   } else if (fetchSite !== "same-origin") return denied();
-  if (action === "signin") {
-    if (localPreview) return denied();
-    const form = await req.formData();
-    const success = await signIn(String(form.get("username") ?? "").trim().toLowerCase(), String(form.get("password") ?? ""));
-    return new NextResponse(null, { status: 303, headers: { ...headers, Location: success ? "/" : "/?error=credentials" } });
-  }
-  if (action === "signout") {
-    await signOut();
-    return new NextResponse(null, { status: 303, headers: { ...headers, Location: "/" } });
-  }
-  const access = await getAccess();
   const project = projectFrom(req);
-  if (!sql || !access || !project || !access.projects.includes(project) || access.role === "viewer") return denied();
+  if (!project) return json({ error: "Choose a valid project." }, 400);
   try {
     if (action === "settings") {
-      if (access.role !== "admin") return denied();
       const body = await req.json();
       const settings = settingsSchema.parse(body);
       await sql.begin(async tx => {
@@ -122,7 +112,7 @@ export async function POST(req: NextRequest, context: Context) {
         if (body.version !== (latest?.version ?? 0)) throw new Error("Methodology changed. Reload settings before saving.");
         if (latest && settings.effectiveDate < latest.effective_date) throw new Error("Use an effective date on or after the current version's effective date.");
         await tx`INSERT INTO kpi_settings (project,version,settings,effective_date,actor)
-          SELECT ${project}, coalesce(max(version),0) + 1, ${tx.json(settings)}, ${settings.effectiveDate}, ${access.username}
+          SELECT ${project}, coalesce(max(version),0) + 1, ${tx.json(settings)}, ${settings.effectiveDate}, ${workspaceActor}
           FROM kpi_settings WHERE project = ${project}`;
       });
       invalidate(project);
@@ -132,7 +122,7 @@ export async function POST(req: NextRequest, context: Context) {
       const body = await req.json();
       const dataset = body.dataset as ImportDataset;
       if (!projectDatasets[project].includes(dataset)) return json({ error: "Choose a valid dataset." }, 400);
-      await saveRecord(project, dataset, body.fields, access.username, body.edit);
+      await saveRecord(project, dataset, body.fields, workspaceActor, body.edit);
       invalidate(project);
       return json({ success: true });
     }
@@ -145,12 +135,12 @@ export async function POST(req: NextRequest, context: Context) {
       if (action === "columns") return json({ headers: sheet.headers.filter(Boolean), rows: sheet.rows.length });
       const raw = mapSheet(sheet,dataset,JSON.parse(String(form.get("mapping") || "{}")));
       const expected = action === "import" ? String(form.get("token") || "") : undefined;
-      const report = await runImport(project,dataset,raw,access.username,file.name,expected);
+      const report = await runImport(project,dataset,raw,workspaceActor,file.name,expected);
       if (action === "import") invalidate(project);
       const failed = report.rows.filter(row => row.status !== "ready").map(row => ({ line:row.line, status:row.status, errors:row.errors }));
       return json({ counts: report.counts, token: previewToken(report), sample: report.rows.slice(0,40), failed });
     }
-    return json({ error: "Unknown request." }, 404);
+    return unknown();
   } catch (error) {
     if (error && typeof error === "object" && "issues" in error && Array.isArray(error.issues)) {
       return json({ error: error.issues.map(issue => issue.message).join(" ") }, 400);

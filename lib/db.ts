@@ -5,7 +5,7 @@ import { defaultMethodology, isDate, todaySingapore, type Dataset, type Methodol
 
 const url = process.env.DATABASE_URL;
 export const sql = url ? postgres(url, { max: 5, prepare: false, idle_timeout: 20, connect_timeout: 10 }) : null;
-export const localPreview = !url && process.env.NODE_ENV === "development" && process.env.LOCAL_EMPTY_PREVIEW !== "0";
+export const privateWorkspaceEnabled = Boolean(url) && process.env.AAC_PRIVATE_WORKSPACE === "1";
 
 export function scopeFrom(params: URLSearchParams): Scope {
   const scope: Scope = {};

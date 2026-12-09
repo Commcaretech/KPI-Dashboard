@@ -2,9 +2,9 @@
 
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { Activity, ArrowDownToLine, CalendarDays, ChevronDown, ChevronLeft, ChevronRight, CircleHelp, ClipboardList, Database, FileSpreadsheet, HeartPulse, History, LogOut, Maximize, Moon, Printer, RotateCcw, Settings2, SlidersHorizontal, Sun, X } from "lucide-react";
+import { Activity, ArrowDownToLine, CalendarDays, ChevronDown, ChevronLeft, ChevronRight, CircleHelp, ClipboardList, Database, FileSpreadsheet, HeartPulse, History, Maximize, Moon, Printer, RotateCcw, Settings2, SlidersHorizontal, Sun, X } from "lucide-react";
 import type { DashboardData } from "@/lib/db";
-import { emptyScope, fmtDay, projectInfo, reportingLabel, type Access, type Project, type Scope } from "@/lib/model";
+import { emptyScope, fmtDay, projectInfo, projects, reportingLabel, type Project, type Scope } from "@/lib/model";
 import { Additional, DeepDive, ExecutiveMetrics, Insights, OfficialPerformance, PrimaryAnalysis, ProjectIntro } from "./overview";
 import { Modal } from "./charts";
 import { DataManagement, Records, Settings } from "./staff";
@@ -17,10 +17,9 @@ const slides = [
   { project:"april", title:"Executive Overview" }, { project:"april", title:"Risk Validation & Assessment Analysis" },
   { project:"lharmoni", title:"Executive Overview" }, { project:"lharmoni", title:"Health Outcomes & Programme Analysis" },
 ] as const;
-const presentations = [0,1,2,3] as const;
 const validScopes = (scope: Scope) => !scope.from || !scope.to || scope.from <= scope.to;
 
-export function Workspace({initial,access,preview}: {initial:DashboardData;access:Access;preview:boolean}) {
+export function Workspace({initial,canManage,preview}: {initial:DashboardData;canManage:boolean;preview:boolean}) {
   const [project,setProject] = useState(initial.project);
   const [scope,setScope] = useState<Scope>(emptyScope);
   const [view,setView] = useState<View>("dashboard");
@@ -37,10 +36,8 @@ export function Workspace({initial,access,preview}: {initial:DashboardData;acces
   const [printData,setPrintData] = useState<DashboardData[]|null>(null);
   const [menu,setMenu] = useState(false);
   const cache = useRef(new Map([[getKey(initial.project,{}),initial]]));
-  const usableSlides = presentations.filter(index => access.projects.includes(slides[index].project));
   const current = slide === null ? project : slides[slide].project;
   const activeScope = current === project ? scope : emptyScope;
-  const canManage = access.role !== "viewer";
 
   useEffect(() => {
     if (localStorage.getItem("aac-theme") === "dark") queueMicrotask(() => setDark(true));
@@ -77,8 +74,7 @@ export function Workspace({initial,access,preview}: {initial:DashboardData;acces
   function move(direction: number) {
     setSlide(index => {
       if (index === null) return index;
-      const allowed = presentations.filter(item => access.projects.includes(slides[item].project));
-      return allowed[(allowed.indexOf(index as typeof presentations[number]) + direction + allowed.length) % allowed.length];
+      return (index + direction + slides.length) % slides.length;
     });
   }
   function exit() {
@@ -96,8 +92,8 @@ export function Workspace({initial,access,preview}: {initial:DashboardData;acces
       if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
         event.preventDefault();
         setSlide(index => {
-          const list = presentations.filter(item => access.projects.includes(slides[item].project));
-          return list[(list.indexOf(index as typeof presentations[number]) + (event.key === "ArrowLeft" ? -1 : 1) + list.length) % list.length];
+          if (index === null) return index;
+          return (index + (event.key === "ArrowLeft" ? -1 : 1) + slides.length) % slides.length;
         });
       }
     };
@@ -105,7 +101,7 @@ export function Workspace({initial,access,preview}: {initial:DashboardData;acces
     window.addEventListener("keydown",keyboard);
     document.addEventListener("fullscreenchange",fullscreen);
     return () => {window.removeEventListener("keydown",keyboard);document.removeEventListener("fullscreenchange",fullscreen);};
-  },[slide,access.projects]);
+  },[slide]);
   function present() {
     setMenu(false);
     setSlide(project === "april" ? 0 : 2);
@@ -114,7 +110,7 @@ export function Workspace({initial,access,preview}: {initial:DashboardData;acces
   async function exportReport(format: "pdf" | "excel" | "print") {
     setExportBusy(true);setExportError("");
     try {
-      const requested = both ? access.projects : [project];
+      const requested = both ? projects : [project];
       const reports = await Promise.all(requested.map(item => {
         const exportScope = item === project ? scope : { from:scope.from, to:scope.to };
         return cache.current.get(getKey(item,exportScope)) ?? api<DashboardData>("dashboard",item,undefined,params(exportScope));
@@ -145,7 +141,7 @@ export function Workspace({initial,access,preview}: {initial:DashboardData;acces
         <><ExecutiveMetrics data={data}/><OfficialPerformance data={data}/><PrimaryAnalysis data={data}/><Insights data={data}/></> :
         <DeepDive data={data}/> : unavailable}</div>
       <footer className="presentation-footer"><button className="button" onClick={() => move(-1)}><ChevronLeft size={16}/> Previous</button>
-        <span>Page {usableSlides.indexOf(slide as typeof presentations[number]) + 1} of {usableSlides.length}</span>
+        <span>Page {slide + 1} of {slides.length}</span>
         <button className="button" onClick={() => move(1)}>Next <ChevronRight size={16}/></button></footer>
     </main> : <>
       <header className="masthead"><div className="shell masthead-inner">
@@ -156,7 +152,7 @@ export function Workspace({initial,access,preview}: {initial:DashboardData;acces
           <button className="button primary header-text" onClick={() => setExportOpen(true)}><ArrowDownToLine size={16}/> <span>Export report</span></button></div>
       </div></header>
       <nav className="nav-bar" aria-label="Project and workspace navigation"><div className="shell nav-inner">
-        <div className="project-tabs">{access.projects.map(item => <button key={item} aria-current={item === project && view === "dashboard" ? "page" : undefined}
+        <div className="project-tabs">{projects.map(item => <button key={item} aria-current={item === project && view === "dashboard" ? "page" : undefined}
           data-current={item === project} className={"project-tab tab-" + item} onClick={() => {changeProject(item);setView("dashboard");setMenu(false);}}>
           {item === "april" ? <Activity size={16}/> : <HeartPulse size={16}/>} {projectInfo[item].name}
         </button>)}</div>
@@ -165,9 +161,8 @@ export function Workspace({initial,access,preview}: {initial:DashboardData;acces
           {menu && <><button className="dismiss-menu" aria-label="Dismiss workspace menu" onClick={() => setMenu(false)}/><div className="menu-panel">
             {canManage && <><button onClick={() => {setView("data");setMenu(false);}}><Database size={16}/> Data Management</button>
               <button onClick={() => {setView("records");setMenu(false);}}><ClipboardList size={16}/> Assessment Records</button></>}
-            {access.role === "admin" && <button onClick={() => {setView("settings");setMenu(false);}}><Settings2 size={16}/> Settings</button>}
+            {canManage && <button onClick={() => {setView("settings");setMenu(false);}}><Settings2 size={16}/> Settings</button>}
             <button onClick={present}><Maximize size={16}/> Presentation Mode</button>
-            {!preview && <form action="/api/signout" method="post"><button type="submit"><LogOut size={16}/> Sign out</button></form>}
           </div></>}
         </div>
       </div></nav>
@@ -199,12 +194,12 @@ export function Workspace({initial,access,preview}: {initial:DashboardData;acces
           {view === "records" && <Records project={project} scope={scope} changed={invalidateData}/>}
           {view === "settings" && <Settings project={project} changed={invalidateData}/>}
         </div>}
-        <footer className="footer"><span><Activity size={14}/> AAC Project Outcomes Dashboard</span><span>{preview && <><CircleHelp size={14}/> Local preview · Empty data</>}</span></footer>
+        <footer className="footer"><span><Activity size={14}/> AAC Project Outcomes Dashboard</span><span>{preview && <><CircleHelp size={14}/> Preview · Empty data</>}</span></footer>
       </main>
     </>}
     {exportOpen && <Modal title="Export executive report" onClose={() => {if (!exportBusy)setExportOpen(false);}}>
       <div className="export-options"><p>Includes funding KPIs, charts, methodology status and management insights.</p>
-        {access.projects.length > 1 && <label className="checkbox"><input type="checkbox" checked={both} onChange={event => setBoth(event.target.checked)}/> Include both projects</label>}
+        <label className="checkbox"><input type="checkbox" checked={both} onChange={event => setBoth(event.target.checked)}/> Include both projects</label>
         {both && <p>The second project uses the same dates across all centres and cohorts.</p>}
         <button className="button primary" disabled={exportBusy} onClick={() => void exportReport("pdf")}><ArrowDownToLine size={16}/> Executive PDF</button>
         <button className="button" disabled={exportBusy} onClick={() => void exportReport("excel")}><FileSpreadsheet size={16}/> Aggregated Excel</button>
