@@ -1,0 +1,161 @@
+import { NextRequest, NextResponse } from "next/server";
+import { getAccess, signIn, signOut } from "@/lib/auth";
+import { getDashboard, getMethods, invalidate, isDataset, localPreview, scopeFrom, sql } from "@/lib/db";
+import { mapSheet, previewToken, readSheet, runImport, saveRecord } from "@/lib/imports";
+import { datasetNames, projectDatasets, type Dataset, type ImportDataset, type Project, type Row } from "@/lib/model";
+import { settingsSchema } from "@/lib/settings";
+
+export const runtime = "nodejs";
+const headers = { "Cache-Control": "private, no-store" };
+const json = (value: unknown, status = 200) => NextResponse.json(value, { status, headers });
+const denied = () => json({ error: "Access denied." }, 403);
+type Context = { params: Promise<{ action: string }> };
+function projectFrom(req: NextRequest): Project | null {
+  const project = req.nextUrl.searchParams.get("project");
+  return project === "april" || project === "lharmoni" ? project : null;
+}
+function errorMessage(error: unknown) {
+  return error instanceof Error && error.name === "Error" ? error.message : "The request could not be completed.";
+}
+function recordQuery(req: NextRequest, project: Project, kind: Dataset, limit: number, offset: number) {
+  if (!sql) throw new Error("Database unavailable.");
+  const scope = scopeFrom(req.nextUrl.searchParams);
+  const member = req.nextUrl.searchParams.get("member")?.trim().slice(0,120) || null;
+  const centre = scope.centre ?? null;
+  const cohort = scope.cohort ?? null;
+  const cohortFilter = sql`AND (${cohort}::text IS NULL OR EXISTS (
+    SELECT 1 FROM project_records e WHERE e.project = s.project AND e.member_id = s.member_id
+      AND e.kind = 'study' AND e.data->>'cohort' = ${cohort} AND e.data->>'eligible' = 'true'
+  ))`;
+  if (kind === "registry") return sql<Row[]>`
+    SELECT member_id AS id, member_id AS "memberId", to_char(created_at AT TIME ZONE 'Asia/Singapore','YYYY-MM-DD') AS date,
+      'registry' AS kind, jsonb_build_object('centre',centre) AS values, revision
+    FROM seniors s WHERE project = ${project} AND (${member}::text IS NULL OR member_id = ${member})
+      AND (${centre}::text IS NULL OR centre = ${centre}) ${cohortFilter}
+      AND (${scope.from ?? null}::date IS NULL OR (created_at AT TIME ZONE 'Asia/Singapore')::date >= ${scope.from ?? null}::date)
+      AND (${scope.to ?? null}::date IS NULL OR (created_at AT TIME ZONE 'Asia/Singapore')::date <= ${scope.to ?? null}::date)
+    ORDER BY member_id LIMIT ${limit} OFFSET ${offset}`;
+  return sql<Row[]>`
+    SELECT r.id, r.member_id AS "memberId", r.record_date::text AS date, r.kind, r.data AS values, r.revision
+    FROM project_records r JOIN seniors s USING (project,member_id)
+    WHERE r.project = ${project} AND r.kind = ${kind} AND (${member}::text IS NULL OR r.member_id = ${member})
+      AND (${centre}::text IS NULL OR s.centre = ${centre}) ${cohortFilter}
+      AND (${scope.from ?? null}::date IS NULL OR r.record_date >= ${scope.from ?? null}::date)
+      AND (${scope.to ?? null}::date IS NULL OR r.record_date <= ${scope.to ?? null}::date)
+    ORDER BY r.record_date DESC,r.id DESC LIMIT ${limit} OFFSET ${offset}`;
+}
+const csvCell = (value: string | number | boolean) => {
+  const text = String(value);
+  return '"' + (/^\s*[=+\-@\t\r]/.test(text) ? "'" : "") + text.replaceAll('"','""') + '"';
+};
+export async function GET(req: NextRequest, context: Context) {
+  const { action } = await context.params;
+  const access = await getAccess();
+  const project = projectFrom(req);
+  if (!access || !project || !access.projects.includes(project)) return denied();
+  if (action === "dashboard") {
+    let scope;
+    try { scope = scopeFrom(req.nextUrl.searchParams); }
+    catch (error) { return json({ error: errorMessage(error) }, 400); }
+    return json(await getDashboard(project, scope));
+  }
+  if (!sql || access.role === "viewer") return denied();
+  if (action === "history") {
+    const rows = await sql`SELECT id::text, filename, dataset, imported_at, saved, failed, duplicates
+      FROM import_history WHERE project = ${project} ORDER BY imported_at DESC LIMIT 100`;
+    return json(rows);
+  }
+  if (action === "settings") return access.role === "admin" ? json(await getMethods(project)) : denied();
+  const kind = req.nextUrl.searchParams.get("kind") || "assessment";
+  if (!isDataset(kind) || !projectDatasets[project].includes(kind)) return json({ error: "Invalid dataset." }, 400);
+  if (action === "records" || action === "record-export") {
+    try { scopeFrom(req.nextUrl.searchParams); } catch (error) { return json({ error: errorMessage(error) }, 400); }
+    const page = Math.max(0, Math.min(100_000, Number(req.nextUrl.searchParams.get("page")) || 0));
+    if (action === "records") {
+      const rows = await recordQuery(req, project, kind, 26, Math.floor(page) * 25);
+      return json({ rows: rows.slice(0,25), more: rows.length > 25 });
+    }
+    const rows = await recordQuery(req, project, kind, 10001, 0);
+    if (rows.length > 10000) return json({ error: "Narrow the filters to export at most 10,000 records." }, 400);
+    const keys = [...new Set(rows.flatMap(row => Object.keys(row.values)))];
+    const payload = [["Record ID","Member ID","Date", ...keys], ...rows.map(row =>
+      [row.id,row.memberId,row.date,...keys.map(key => row.values[key] ?? "")])].map(row => row.map(csvCell).join(",")).join("\r\n");
+    await sql`INSERT INTO audit_log (project,actor,action,kind,record_id) VALUES (${project},${access.username},'export',${kind},${String(rows.length)})`;
+    return new NextResponse(payload, { headers: { ...headers, "Content-Type": "text/csv; charset=utf-8", "Content-Disposition": "attachment; filename=filtered-records.csv" } });
+  }
+  return json({ error: "Unknown request." }, 404);
+}
+
+export async function POST(req: NextRequest, context: Context) {
+  const { action } = await context.params;
+  const origin = req.headers.get("origin");
+  const fetchSite = req.headers.get("sec-fetch-site");
+  if (fetchSite && fetchSite !== "same-origin") return denied();
+  // Form navigations can send an opaque Origin under the no-referrer policy.
+  if (origin && origin !== "null") {
+    const originHost = URL.canParse(origin) ? new URL(origin).host : "";
+    if (!originHost || (originHost !== req.headers.get("host") && originHost !== req.nextUrl.host)) return denied();
+  } else if (fetchSite !== "same-origin") return denied();
+  if (action === "signin") {
+    if (localPreview) return denied();
+    const form = await req.formData();
+    const success = await signIn(String(form.get("username") ?? "").trim().toLowerCase(), String(form.get("password") ?? ""));
+    return new NextResponse(null, { status: 303, headers: { ...headers, Location: success ? "/" : "/?error=credentials" } });
+  }
+  if (action === "signout") {
+    await signOut();
+    return new NextResponse(null, { status: 303, headers: { ...headers, Location: "/" } });
+  }
+  const access = await getAccess();
+  const project = projectFrom(req);
+  if (!sql || !access || !project || !access.projects.includes(project) || access.role === "viewer") return denied();
+  try {
+    if (action === "settings") {
+      if (access.role !== "admin") return denied();
+      const body = await req.json();
+      const settings = settingsSchema.parse(body);
+      await sql.begin(async tx => {
+        await tx`SELECT id FROM projects WHERE id = ${project} FOR UPDATE`;
+        const [latest] = await tx<{version:number;effective_date:string}[]>`
+          SELECT version,effective_date::text FROM kpi_settings WHERE project = ${project}
+          ORDER BY effective_date DESC,version DESC LIMIT 1`;
+        if (body.version !== (latest?.version ?? 0)) throw new Error("Methodology changed. Reload settings before saving.");
+        if (latest && settings.effectiveDate < latest.effective_date) throw new Error("Use an effective date on or after the current version's effective date.");
+        await tx`INSERT INTO kpi_settings (project,version,settings,effective_date,actor)
+          SELECT ${project}, coalesce(max(version),0) + 1, ${tx.json(settings)}, ${settings.effectiveDate}, ${access.username}
+          FROM kpi_settings WHERE project = ${project}`;
+      });
+      invalidate(project);
+      return json(await getMethods(project));
+    }
+    if (action === "record") {
+      const body = await req.json();
+      const dataset = body.dataset as ImportDataset;
+      if (!projectDatasets[project].includes(dataset)) return json({ error: "Choose a valid dataset." }, 400);
+      await saveRecord(project, dataset, body.fields, access.username, body.edit);
+      invalidate(project);
+      return json({ success: true });
+    }
+    if (["columns","preview","import"].includes(action)) {
+      const form = await req.formData();
+      const file = form.get("file");
+      const dataset = form.get("dataset") as ImportDataset;
+      if (!(file instanceof File) || !projectDatasets[project].includes(dataset) || !(dataset in datasetNames)) return json({ error: "Choose a valid dataset and file." }, 400);
+      const sheet = await readSheet(file);
+      if (action === "columns") return json({ headers: sheet.headers.filter(Boolean), rows: sheet.rows.length });
+      const raw = mapSheet(sheet,dataset,JSON.parse(String(form.get("mapping") || "{}")));
+      const expected = action === "import" ? String(form.get("token") || "") : undefined;
+      const report = await runImport(project,dataset,raw,access.username,file.name,expected);
+      if (action === "import") invalidate(project);
+      const failed = report.rows.filter(row => row.status !== "ready").map(row => ({ line:row.line, status:row.status, errors:row.errors }));
+      return json({ counts: report.counts, token: previewToken(report), sample: report.rows.slice(0,40), failed });
+    }
+    return json({ error: "Unknown request." }, 404);
+  } catch (error) {
+    if (error && typeof error === "object" && "issues" in error && Array.isArray(error.issues)) {
+      return json({ error: error.issues.map(issue => issue.message).join(" ") }, 400);
+    }
+    return json({ error: errorMessage(error) }, 400);
+  }
+}
+

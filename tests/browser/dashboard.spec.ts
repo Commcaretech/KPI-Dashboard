@@ -1,0 +1,49 @@
+import { test, expect } from "@playwright/test";
+
+test.skip(!!process.env.TEST_DATABASE,"Run these checks against the empty preview.");
+test.setTimeout(120_000);
+
+test("empty executive dashboard, filters, themes, presentation and PDF", async ({ page }) => {
+  const errors: string[] = [];
+  page.on("pageerror", error => errors.push(error.message));
+  await page.setViewportSize({width:1920,height:1080});
+  await page.goto("/");
+  await expect(page.getByRole("heading",{name:"Project APRIL",exact:true})).toBeVisible();
+  await expect(page.getByRole("heading",{name:"Official KPI Performance"})).toBeVisible();
+  await expect(page.getByRole("heading",{name:"Risk Tier Validation"})).toBeVisible();
+  await expect(page.getByRole("heading",{name:"Management Insights"})).toBeVisible();
+  await expect(page.getByText("No data available",{exact:true})).toHaveCount(2);
+  await page.getByRole("button",{name:"Methodology for Risk Identification Validation"}).click();
+  await expect(page.getByRole("dialog")).toContainText("80%");
+  await page.keyboard.press("Escape");
+  await page.getByLabel("Reporting period end").fill("2026-12-08");
+  await expect(page.getByText("Through 8 Dec 2026",{exact:true})).toBeVisible();
+  await page.getByLabel("Reporting period start").fill("2025-01-01");
+  await expect(page.getByText("Cumulative results across the entire project")).toBeVisible({timeout:30_000});
+  await page.getByRole("button",{name:"Reset",exact:true}).click();
+  await expect(page.getByText("All dates",{exact:true})).toBeVisible();
+  await page.getByRole("button",{name:"Toggle light and dark mode"}).click();
+  await expect(page.locator("html")).toHaveAttribute("data-theme","dark");
+  await page.getByRole("button",{name:"Project L’Harmoni",exact:true}).click();
+  await expect(page.getByRole("heading",{name:"Health Outcome Comparison"})).toBeVisible();
+  await page.getByRole("button",{name:"Present",exact:true}).click();
+  await expect(page.getByText("Page 3 of 4")).toBeVisible();
+  await page.keyboard.press("ArrowRight");
+  await expect(page.getByRole("heading",{name:"Health Outcomes & Programme Analysis"})).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("button",{name:"Present",exact:true})).toBeVisible();
+  await page.getByRole("button",{name:"Export report",exact:true}).click();
+  await page.getByRole("checkbox",{name:"Include both projects"}).check();
+  const download = page.waitForEvent("download");
+  await page.getByRole("button",{name:"Executive PDF"}).click();
+  expect((await download).suggestedFilename()).toMatch(/^aac-outcomes-.*\.pdf$/);
+  expect(errors).toEqual([]);
+});
+
+test("mobile dashboard fits the viewport", async ({page}) => {
+  await page.setViewportSize({width:390,height:844});
+  await page.goto("/");
+  await expect(page.getByRole("heading",{name:"Project APRIL",exact:true})).toBeVisible();
+  const viewport = await page.evaluate(() => ({width:document.documentElement.clientWidth,scroll:document.documentElement.scrollWidth}));
+  expect(viewport.scroll).toBeLessThanOrEqual(viewport.width);
+});

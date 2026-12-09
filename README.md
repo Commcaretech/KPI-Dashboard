@@ -1,0 +1,62 @@
+# AAC Project Outcomes Dashboard
+
+A management dashboard for Project APRIL and Project L’Harmoni at Buddhist Compassion Relief Tzu Chi Foundation (Singapore). Each project has its own funding KPIs, assessments, operational records and reports. The application starts empty.
+
+## Run locally
+
+Use Node.js 22 or later. Run `npm install` and `npm run dev`, then open http://localhost:3000. Without a database, development mode provides a read-only empty dashboard preview with both projects. Production requires an authenticated account and a PostgreSQL connection.
+
+1. Copy `.env.example` to `.env.local`.
+2. Set `DATABASE_URL` to a PostgreSQL connection string. For Neon, use its pooled URL for the app. Optionally set `DIRECT_DATABASE_URL` for migrations and account administration.
+3. Run `npm run migrate` to apply [db/001_initial.sql](db/001_initial.sql). The same file can be run in the Neon SQL Editor.
+4. Run `npm run account -- your.username admin april,lharmoni`. Enter a strong password when prompted. The command creates or updates an account and revokes its earlier sessions. Select the assigned project or both.
+5. Run `npm run dev` and sign in.
+
+Use `npm.cmd` in Windows PowerShell if script execution policy blocks `npm`.
+
+## Roles and maintenance
+
+- **Administrator** manages the authorised project's records, imports and methodology. Run the account CLI in a trusted administration environment to provision users, change scope or rotate passwords.
+- **Project Staff** can import, enter and correct records, and export filtered records for their authorised projects.
+- **Management Viewer** can view aggregate dashboards and executive reports for authorised projects.
+- Record changes retain an audit entry. Imports keep transactional run history. Original AI predictions are retained and cannot be edited through the app. Staff assessments link to a specific prediction and store their own result.
+- Project membership uses the exact Member ID. Preserve leading zeros by formatting Excel ID cells as text. Centre filters use the current centre in each project's registry.
+
+## Import project records
+
+Open **Workspace → Data Management** in the relevant project. Choose a dataset and use the optional Excel template to review expected fields and accepted values. The importer reads the first worksheet of an .xlsx workbook or an UTF-8 .csv file. Use at most 10,000 data rows and 3 MB per file. Map the column headings, preview the file, download the issue list if needed, and confirm the eligible rows. The app revalidates in a transaction at confirmation. The failed-row download includes source row numbers, mapped source fields and validation messages. Identical rows are skipped and conflicting records require a manual correction.
+
+Import the senior registry first in each project. Import predictions before staff validations. Use consistent identifiers for programme sessions and predictions. APRIL onboarding needs a qualifying flag. L’Harmoni participation accepts qualifying attendance and separate attendance statuses. When the approved method requires a minimum number of distinct sessions, provide session IDs. Saved records can be reviewed, added or corrected under **Workspace → Assessment Records**.
+
+## Funding KPIs and methodology
+
+All four funding KPIs are cumulative to the current date in Singapore. Reporting dates, centre and cohort filter the operational displays. Study cohort size of approximately 300 is a monitoring reference.
+
+| KPI | Target | Calculation |
+| --- | --- | --- |
+| APRIL Senior Onboarding | 1,000 seniors | Distinct Member IDs with qualifying onboarding records, shown as a count and share of target. |
+| APRIL Risk Identification Validation | 80% | Confirmed at-risk seniors divided by unique flagged seniors with eligible completed reviews. Use the latest prediction per senior and the latest linked staff review. Both rules use record date and a deterministic record-ID tie-breaker. Completed reviews determine at-risk status independently of tier agreement. |
+| L’Harmoni Programme Participation | 1,000 seniors | Distinct Member IDs with qualifying attended records, subject to the configured minimum number of distinct sessions when applicable. |
+| L’Harmoni Health Outcome Achievement | 60% | Eligible outcome-study seniors who meet the configured improvement or maintenance criteria divided by eligible study seniors with the required comparable assessments. One outcome per senior. |
+
+Administrators use **Workspace → Settings** to record approved definitions and versioned calculation settings. Each project starts with its definitions pending. The app can show provisional values when it has enough records and rules. Risk validation excludes inconclusive reviews provisionally until their treatment is configured. Pending staff reviews are always excluded. A generic evidence note flags risk validation denominators below 30 for management interpretation. It carries no clinical meaning.
+
+Configure the health outcome domains, whether all require comparable pairs, the mixed-outcome rule, the annual date window and the direction-adjusted improvement and decline thresholds. A change between the two thresholds is shown as maintained. The earliest valid baseline is paired with the first eligible same-version year-one follow-up. A year-one result must follow baseline and fall within the configured window. GDS can describe emotional well-being on the supplementary chart and is excluded from the funding KPI. The app supports MMSE-30, SPPB-12, GDS-15 and GDS-30. Combined descriptive results are withheld when assessment versions differ. Attendance and outcome changes are observational.
+
+## Reports and presentation
+
+The header supports light and dark modes, four manual presentation pages when both projects are accessible, and the export menu. Executive PDF, browser print and aggregate Excel can cover one or both projects. Chart panels support PNG export and table views. Executive reports contain aggregate results only. Staff record CSV downloads are separately scoped, audited and capped at 10,000 records.
+
+## Deploy on Vercel
+
+1. Create an organisation-managed PostgreSQL database, apply [db/001_initial.sql](db/001_initial.sql), and provision accounts through the CLI in a trusted environment.
+2. Import the repository into Vercel as a Next.js project. Set `DATABASE_URL` as a server-side environment variable for the relevant environment. Keep the production database connection out of preview deployments unless explicitly required.
+3. Deploy, sign in over HTTPS and verify project permissions, an approved synthetic test import in a separate environment, and report generation.
+4. Have the organisation confirm access, hosting region, retention, backup and data-handling policies before entering real assessment records. Keep credentials out of version control.
+
+## Verification and operating limits
+
+Run `npm run lint`, `npm run typecheck`, `npm test` and `npm run build`. For browser tests, run `npx playwright install chromium` and `npx playwright test`. Set `TEST_BROWSER_CHANNEL=msedge` to test with a locally installed Edge browser. Browser tests use the empty development preview by default. For the authenticated suite, set `TEST_DATABASE_URL` to a fresh, disposable PostgreSQL database and run `node tests/db-server.mjs` in a separate terminal. Set `TEST_DATABASE=1` and `TEST_BASE_URL=http://127.0.0.1:3101`, then run `npx playwright test tests/browser/database.spec.ts --workers=1`. The helper applies the migration and creates synthetic test accounts in the empty database.
+
+The calculation model runs on the server and caches aggregate responses for five minutes with immediate project invalidation after imports and edits. The database filters records by project and paginates detailed views. The calculation layer still reads the requested project's source rows on a cache miss. Very large production datasets may need SQL pre-aggregation. Accounts are provisioned by CLI. SSO, in-app account lifecycle management and hosted deployment verification are outside this implementation.
+

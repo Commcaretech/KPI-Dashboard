@@ -1,0 +1,277 @@
+"use client";
+
+import { useEffect, useState, type FormEvent } from "react";
+import { ArrowDownToLine, CheckCircle2, ChevronLeft, ChevronRight, FileSpreadsheet, History, Plus, Upload } from "lucide-react";
+import { api, requestJson, saveFile } from "@/lib/client-api";
+import { columnGuess, columns } from "@/lib/columns";
+import type { ImportResult } from "@/lib/imports";
+import { datasetNames, defaultMethodology, fmtDay, instruments, projectDatasets, todaySingapore, type Dataset, type ImportDataset, type Methodology, type Project, type Row, type Scope } from "@/lib/model";
+import { Modal } from "./charts";
+
+type HistoryItem = {id:string;filename:string;dataset:ImportDataset;imported_at:string;saved:number;failed:number;duplicates:number};
+type Preview = { counts:ImportResult["counts"]; token:string; sample:ImportResult["rows"]; failed:{line:number;status:string;errors:string[]}[] };
+function message(error: unknown) { return error instanceof Error ? error.message : "Request failed."; }
+function useResource<T>(project: Project, action: string, initial: T, query = "", revision = 0) {
+  const [data,setData] = useState(initial);
+  const [error,setError] = useState("");
+  const [loading,setLoading] = useState(true);
+  useEffect(() => {
+    const abort = new AbortController();
+    Promise.resolve().then(() => {
+      if (abort.signal.aborted) return;
+      setError("");setLoading(true);
+      api<T>(action,project,{signal:abort.signal},new URLSearchParams(query))
+        .then(result => {if (!abort.signal.aborted) setData(result);})
+        .catch(error => {if (!abort.signal.aborted) setError(message(error));})
+        .finally(() => {if (!abort.signal.aborted) setLoading(false);});
+    });
+    return () => abort.abort();
+  },[project,action,query,revision]);
+  return { data,error,loading };
+}
+
+export function DataManagement({ project, changed }: {project:Project;changed:()=>void}) {
+  const [dataset,setDataset] = useState<ImportDataset>("registry");
+  const [file,setFile] = useState<File|null>(null);
+  const [headers,setHeaders] = useState<string[]>([]);
+  const [mapping,setMapping] = useState<Record<string,string>>({});
+  const [preview,setPreview] = useState<Preview|null>(null);
+  const [confirmed,setConfirmed] = useState(false);
+  const [busy,setBusy] = useState(false);
+  const [error,setError] = useState("");
+  const [revision,refresh] = useState(0);
+  const { data:history, error:historyError } = useResource<HistoryItem[]>(project,"history",[],"",revision);
+  const fields = columns[dataset];
+
+  function reset() {setHeaders([]);setMapping({});setPreview(null);setConfirmed(false);setError("");}
+  async function upload(action: "columns" | "preview" | "import") {
+    if (!file) return;
+    setBusy(true);setError("");
+    const form = new FormData();
+    form.set("file",file);form.set("dataset",dataset);form.set("mapping",JSON.stringify(mapping));
+    if (action === "import" && preview) form.set("token",preview.token);
+    try {
+      if (action === "columns") {
+        const result = await api<{headers:string[]}>("columns",project,{method:"POST",body:form});
+        setHeaders(result.headers);setMapping(columnGuess(fields,result.headers));setPreview(null);setConfirmed(false);
+      } else {
+        setPreview(await api<Preview>(action,project,{method:"POST",body:form}));
+        if (action === "import") {setConfirmed(true);changed();refresh(value => value+1);}
+      }
+    } catch (error) {setError(message(error));} finally {setBusy(false);}
+  }
+  async function template() {
+    setError("");
+    try {
+      const { default:writeWorkbook } = await import("write-excel-file/browser");
+      const help = fields.map(field => [field.label,field.required ? "Yes" : "Optional",
+        field.choices?.join(", ") ?? (field.type === "date" ? "YYYY-MM-DD or Excel date" : field.type === "boolean" ? "Yes / No" : field.type === "number" ? "Numeric score" : "Text")]);
+      const blob = await writeWorkbook([
+        { sheet:"Import", data:[fields.map(field => ({value:field.label,fontWeight:"bold"}))], columns:fields.map(() => ({width:24})) },
+        { sheet:"Field definitions", data:[["Field","Required","Accepted values"],...help], columns:[{width:24},{width:16},{width:70}] },
+      ],{worker:false}).toBlob();
+      saveFile(blob,project + "-" + dataset + "-template.xlsx");
+    } catch (error) {setError(message(error));}
+  }
+  async function failedRows() {
+    if (!preview || !file) return;
+    setError("");
+    try {
+      let table: string[][];
+      if (/\.xlsx$/i.test(file.name)) {
+        const {readSheet} = await import("read-excel-file/browser");
+        table = (await readSheet(file)).map(row => row.map(cell => cell instanceof Date ? cell.toISOString().slice(0,10) : String(cell ?? "")));
+      } else {
+        const {parse} = await import("csv-parse/browser/esm/sync");
+        table = parse(await file.text(),{bom:true,skip_empty_lines:true,relax_column_count:true});
+      }
+      const sourceHeaders = table[0].map(header => header.trim());
+      const indexes = fields.map(field => sourceHeaders.indexOf(mapping[field.key] || "////"));
+      const escape = (value:string) => '"' + (/^\s*[=+\-@\t\r]/.test(value) ? "'" : "") + value.replaceAll('"','""') + '"';
+      const rows = [["Source row","Status","Issues",...fields.map(field => field.label)], ...preview.failed.map(row =>
+        [String(row.line),row.status,row.errors.join(" "),...indexes.map(index => table[row.line - 1]?.[index] ?? "")])];
+      saveFile(new Blob([rows.map(row => row.map(escape).join(",")).join("\r\n")],{type:"text/csv;charset=utf-8"}),"import-issues.csv");
+    } catch (error) {setError(message(error));}
+  }
+
+  return <div className="staff-grid">
+    <section className="panel staff-panel"><div className="panel-title"><span className="section-icon"><Upload size={17}/></span><div><h2>Import project records</h2><p>Register Member IDs before uploading linked datasets.</p></div></div>
+      <fieldset disabled={busy}><div className="form-grid two">
+        <label>Dataset<select value={dataset} onChange={event => {setDataset(event.target.value as ImportDataset);setFile(null);reset();}}>
+          {projectDatasets[project].map(key => <option key={key} value={key}>{datasetNames[key]}</option>)}
+        </select></label>
+        <label>File<input key={dataset} type="file" accept=".xlsx,.csv" onChange={event => {setFile(event.target.files?.[0] ?? null);reset();}}/></label>
+        <button className="button" onClick={() => void template()}><FileSpreadsheet size={16}/> Excel template</button>
+        <button className="button primary" onClick={() => void upload("columns")} disabled={!file}><Upload size={16}/> Read columns</button>
+      </div></fieldset>
+      {!!headers.length && <fieldset disabled={busy || confirmed}><legend>Map file columns</legend>
+        <div className="form-grid two">{fields.map(field => <label key={field.key}>{field.label}{field.required ? " *" : ""}
+          <select value={mapping[field.key] ?? ""} onChange={event => {setMapping({...mapping,[field.key]:event.target.value});setPreview(null);}}>
+            <option value="">Select source column</option>{headers.map(header => <option key={header}>{header}</option>)}
+          </select></label>)}</div>
+        <button className="button primary" onClick={() => void upload("preview")}>Preview import</button>
+      </fieldset>}
+      {busy && <p role="status">Processing file…</p>}{error && <p className="error" role="alert">{error}</p>}
+      {preview && <div className="preview-result">
+        <h3>{confirmed ? "Import recorded" : "Validation preview"}</h3>
+        <p>{preview.counts.ready} {confirmed ? "saved" : "ready"} · {preview.counts.duplicate} duplicates · {preview.counts.error} failed</p>
+        <div className="table-wrap"><table><thead><tr><th>Row</th><th>Status</th><th>Member ID</th><th>Mapped data or issues</th></tr></thead><tbody>
+          {preview.sample.map(item => <tr key={item.line}><td>{item.line}</td><td>{item.status}</td><td>{item.row?.memberId ?? "—"}</td>
+            <td>{item.errors.length ? item.errors.join(" ") : Object.entries(item.row?.values ?? {}).map(([key,value]) => key + ": " + value).join(" · ")}</td></tr>)}
+        </tbody></table></div>
+        {preview.counts.ready + preview.counts.error + preview.counts.duplicate > 40 && <p>Showing the first 40 source rows.</p>}
+        <div className="button-row">{!!preview.failed.length && <button className="button" onClick={() => void failedRows()}><ArrowDownToLine size={16}/> Download failed rows</button>}
+          {!confirmed && <button className="button primary" disabled={busy} onClick={() => void upload("import")}><CheckCircle2 size={16}/>
+            {preview.counts.ready ? "Confirm " + preview.counts.ready + " records" : "Record validation results"}</button>}
+          {confirmed && <button className="button" onClick={reset}>Map another file</button>}
+        </div>
+      </div>}
+    </section>
+    <section className="panel staff-panel"><div className="panel-title"><span className="section-icon"><History size={17}/></span><div><h2>Import history</h2><p>Latest 100 runs for this project.</p></div></div>
+      {historyError && <p className="error" role="alert">{historyError}</p>}
+      {history.length ? <div className="table-wrap"><table><thead><tr><th>File and dataset</th><th>Results</th></tr></thead><tbody>
+        {history.map(item => <tr key={item.id}><td><strong>{item.filename}</strong><br/>{datasetNames[item.dataset]} · {fmtDay(item.imported_at)}</td>
+          <td>{item.saved} saved · {item.failed} failed · {item.duplicates} duplicates</td></tr>)}
+      </tbody></table></div> : <p>No import history.</p>}
+    </section>
+  </div>;
+}
+
+export function Records({ project, scope, changed }: {project:Project;scope:Scope;changed:()=>void}) {
+  const [kind,setKind] = useState<Dataset>("assessment");
+  const [member,setMember] = useState("");
+  const [search,setSearch] = useState("");
+  const [page,setPage] = useState(0);
+  const [edit,setEdit] = useState<Row | "new" | null>(null);
+  const [revision,refresh] = useState(0);
+  const [downloadError,setDownloadError] = useState("");
+  const [filters,setFilters] = useState(scope);
+  const query = new URLSearchParams(Object.entries({...filters,kind,member:search,page:String(page)}).filter(([,value]) => !!value));
+  const {data,error,loading} = useResource(project,"records",{rows:[] as Row[],more:false},query.toString(),revision);
+  async function download() {
+    setDownloadError("");
+    const exportQuery = new URLSearchParams(query);
+    exportQuery.set("project",project);
+    try {
+      const response = await fetch("/api/record-export?" + exportQuery,{cache:"no-store"});
+      if (!response.ok) throw new Error((await response.json()).error ?? "Export failed.");
+      saveFile(await response.blob(),project+"-"+kind+"-filtered.csv");
+    } catch (error) {setDownloadError(message(error));}
+  }
+  return <section className="panel staff-panel">
+    <div className="panel-heading"><div><h2>Project records</h2><p>Access and export are limited to authorised staff.</p></div>
+      <button className="button primary" onClick={() => setEdit("new")}><Plus size={16}/> Add record</button></div>
+    <form className="records-filter" onSubmit={event => {event.preventDefault();setSearch(member.trim());setPage(0);}}>
+      <label>Dataset<select value={kind} onChange={event => {setKind(event.target.value as Dataset);setPage(0);}}>
+        {projectDatasets[project].filter(key => key !== "baseline" && key !== "followup").map(key => <option key={key} value={key}>{datasetNames[key]}</option>)}</select></label>
+      <label>Member ID<input value={member} onChange={event => setMember(event.target.value)} placeholder="Exact Member ID"/></label>
+      <label>From<input type="date" value={filters.from ?? ""} onChange={event => {setFilters({...filters,from:event.target.value});setPage(0);}}/></label>
+      <label>Through<input type="date" value={filters.to ?? ""} onChange={event => {setFilters({...filters,to:event.target.value});setPage(0);}}/></label>
+      <button className="button" type="submit">Search</button>
+      <button className="button" type="button" onClick={() => {setFilters({});setMember("");setSearch("");setPage(0);}}>Reset</button>
+      <button className="button" type="button" onClick={() => void download()}><ArrowDownToLine size={16}/> Export filtered records</button>
+    </form>
+    {(filters.centre || filters.cohort) && <p>Dashboard filters applied: {[filters.centre,filters.cohort].filter(Boolean).join(" · ")}</p>}
+    {(error || downloadError) && <p className="error" role="alert">{error || downloadError}</p>}
+    {loading ? <p role="status">Loading records…</p> : !data.rows.length ? <p>No matching records.</p> :
+      <div className="table-wrap"><table><thead><tr><th>Record ID</th><th>Member ID</th><th>Date</th><th>Details</th><th>Action</th></tr></thead>
+        <tbody>{data.rows.map(row => <tr key={row.id}><td>{row.id}</td><td>{row.memberId}</td><td>{fmtDay(row.date)}</td>
+          <td>{Object.entries(row.values).map(([key,value]) => key + ": " + value).join(" · ")}</td>
+          <td>{kind === "prediction" ? "Original prediction" : <button className="text-button" onClick={() => setEdit(row)}>Edit</button>}</td></tr>)}</tbody></table></div>}
+    <div className="button-row pagination"><button className="button" disabled={!page || loading} onClick={() => setPage(page-1)}><ChevronLeft size={15}/> Previous</button>
+      <span>Page {page+1}</span><button className="button" disabled={!data.more || loading} onClick={() => setPage(page+1)}>Next <ChevronRight size={15}/></button></div>
+    {edit && <RecordEditor project={project} kind={kind} prior={edit === "new" ? null : edit} onClose={() => setEdit(null)}
+      saved={() => {setEdit(null);refresh(value => value+1);changed();}}/>}
+  </section>;
+}
+function RecordEditor({project,kind,prior,onClose,saved}: {project:Project;kind:Dataset;prior:Row|null;onClose:()=>void;saved:()=>void}) {
+  const fields = columns[kind];
+  const [values,setValues] = useState(() => Object.fromEntries(fields.map(field => [field.key,
+    String(field.key === "memberId" ? prior?.memberId ?? "" : field.key === "date" ? prior?.date ?? todaySingapore() :
+      field.key === "id" ? prior?.id ?? "" : prior?.values[field.key] ?? "")])));
+  const [error,setError] = useState("");
+  const [busy,setBusy] = useState(false);
+  async function submit(event:FormEvent) {
+    event.preventDefault();setBusy(true);setError("");
+    try {
+      await api("record",project,requestJson({dataset:kind,fields:values,
+        edit:prior && {id:prior.id,revision:prior.revision,memberId:prior.memberId}}));
+      saved();
+    } catch (error) {setError(message(error));} finally {setBusy(false);}
+  }
+  return <Modal title={prior ? "Correct record" : "Add record"} onClose={() => {if (!busy) onClose();}}>
+    <form className="form-grid" onSubmit={submit}><p>{datasetNames[kind]}</p><div className="form-grid two">
+      {fields.map(field => {
+        const change = (value:string) => setValues({...values,[field.key]:value});
+        return <label key={field.key}>{field.label}{field.required ? " *" : ""}
+          {field.choices || field.type === "boolean" ? <select required={field.required} value={values[field.key]} onChange={event => change(event.target.value)}>
+            <option value="">Select</option>{(field.choices ?? ["true","false"]).map(choice => <option key={choice} value={choice}>{choice === "true" ? "Yes" : choice === "false" ? "No" : choice}</option>)}
+          </select> : <input required={field.required} value={values[field.key]} readOnly={!!prior && (field.key === "memberId" || field.key === "id")}
+            type={field.type === "date" ? "date" : field.type === "number" ? "number" : "text"} onChange={event => change(event.target.value)}/>}
+        </label>;
+      })}</div>
+      {error && <p className="error" role="alert">{error}</p>}
+      <button className="button primary" disabled={busy} type="submit">Save record</button>
+    </form>
+  </Modal>;
+}
+
+export function Settings({project,changed}: {project:Project;changed:()=>void}) {
+  const {data,error,loading} = useResource(project,"settings",defaultMethodology);
+  if (loading) return <p role="status">Loading methodology…</p>;
+  if (error) return <p className="error" role="alert">{error}</p>;
+  return <SettingsForm project={project} initial={data} changed={changed}/>;
+}
+function SettingsForm({project,initial,changed}: {project:Project;initial:Methodology;changed:()=>void}) {
+  const [draft,setDraft] = useState({...initial,effectiveDate:todaySingapore()});
+  const [error,setError] = useState("");
+  const [saved,setSaved] = useState("");
+  const [busy,setBusy] = useState(false);
+  const set = <K extends keyof Methodology>(key:K,value:Methodology[K]) => {setDraft(old => ({...old,[key]:value}));setSaved("");};
+  const check = (key:"onboardingApproved"|"riskApproved"|"latestPredictionApproved"|"participationApproved"|"outcomeApproved"|"requireAll"|"declineDisqualifies", label:string) =>
+    <label className="checkbox"><input type="checkbox" checked={draft[key]} onChange={event => set(key,event.target.checked)}/>{label}</label>;
+  const text = (key:"onboardingDefinition"|"riskDefinition"|"participationDefinition"|"outcomeDefinition", label:string) =>
+    <label>{label}<textarea value={draft[key]} maxLength={2000} onChange={event => set(key,event.target.value)}/></label>;
+  const number = (key:"minSessions"|"riskDueDays"|"followupMinDays"|"followupMaxDays",label:string) =>
+    <label>{label}<input type="number" min={1} value={draft[key] ?? ""} onChange={event => set(key,event.target.value ? Number(event.target.value) : null)}/></label>;
+  async function save(event:FormEvent) {
+    event.preventDefault();setBusy(true);setError("");setSaved("");
+    try {
+      const result = await api<Methodology>("settings",project,requestJson(draft));
+      setDraft(result);setSaved("Saved methodology v" + result.version + ".");changed();
+    } catch (error) {setError(message(error));} finally {setBusy(false);}
+  }
+  return <form className="panel staff-panel form-grid" onSubmit={save}>
+    <div><h2>Operational definitions</h2><p>Current version {draft.version}. Mark a rule approved only after the organisation confirms the methodology.</p></div>
+    <label>Effective date<input type="date" value={draft.effectiveDate} max={todaySingapore()} required onChange={event => set("effectiveDate",event.target.value)}/></label>
+    {project === "april" ? <>
+      <fieldset><legend>Senior onboarding</legend>{text("onboardingDefinition","Qualifying onboarding definition")}{check("onboardingApproved","Onboarding definition approved")}</fieldset>
+      <fieldset><legend>Risk identification</legend>{text("riskDefinition","Confirmed staff at-risk definition")}{check("latestPredictionApproved","Latest prediction and linked latest staff review rule approved")}
+        <label>Inconclusive assessments<select value={draft.inconclusive} onChange={event => set("inconclusive",event.target.value as Methodology["inconclusive"])}>
+          <option value="pending">Definition pending · exclude provisionally</option><option value="exclude">Exclude</option><option value="include">Include as unconfirmed</option></select></label>
+        {number("riskDueDays","Approved assessment due rule in days (optional)")}{check("riskApproved","Risk validation methodology approved")}</fieldset>
+    </> : <>
+      <fieldset><legend>Programme participation</legend>{text("participationDefinition","Qualifying participation definition")}
+        {number("minSessions","Minimum number of distinct sessions (optional)")}{check("participationApproved","Participation definition approved")}</fieldset>
+      <fieldset><legend>Health outcome achievement</legend>{text("outcomeDefinition","Approved outcome definition")}
+        <div className="form-grid two">{number("followupMinDays","Minimum days from baseline")}{number("followupMaxDays","Maximum days from baseline")}</div>
+        <div className="button-row">{(["SPPB","MMSE"] as const).map(domain => <label key={domain} className="checkbox"><input type="checkbox"
+          checked={draft.requiredDomains.includes(domain)} onChange={event => set("requiredDomains",event.target.checked ? [...draft.requiredDomains,domain] : draft.requiredDomains.filter(value => value !== domain))}/>{domain}</label>)}</div>
+        {check("requireAll","All selected domains need comparable results")}{check("declineDisqualifies","Decline in a comparable required domain disqualifies")}
+        <label>Improvement or maintenance requirement<select value={draft.success} onChange={event => set("success",event.target.value as Methodology["success"])}>
+          <option value="either">Either comparable domain qualifies</option><option value="all">Every comparable domain must qualify</option></select></label>
+        <div className="thresholds">{instruments.map(type => <div className="form-grid two" key={type}>
+          {(["improve","decline"] as const).map(key => <label key={key}>{type} {key === "improve" ? "improvement" : "decline"} threshold
+            <input type="number" step="any" min={0.01} max={30} value={draft.thresholds[type]?.[key] || ""} onChange={event => {
+              const next = { ...draft.thresholds, [type]: { improve:0,decline:0,...draft.thresholds[type],[key]:Number(event.target.value) } };
+              if (!next[type]?.improve && !next[type]?.decline) delete next[type];
+              set("thresholds",next);
+            }}/></label>)}
+        </div>)}</div>{check("outcomeApproved","Combined outcome methodology approved")}
+      </fieldset>
+    </>}
+    {error && <p className="error" role="alert">{error}</p>}{saved && <p role="status">{saved}</p>}
+    <button className="button primary" type="submit" disabled={busy}>Save methodology version</button>
+  </form>;
+}
+
