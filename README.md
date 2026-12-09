@@ -50,7 +50,7 @@ The header supports light and dark modes, four manual presentation pages when bo
 ## Deploy on Vercel
 
 1. Create an organisation-managed PostgreSQL database, apply [db/001_initial.sql](db/001_initial.sql), and provision accounts through the CLI in a trusted environment.
-2. Import the repository into Vercel as a Next.js project. Set `DATABASE_URL` as a server-side environment variable for the relevant environment. Keep the production database connection out of preview deployments unless explicitly required.
+2. Import the repository into Vercel with the root directory set to the folder containing `package.json` and [vercel.json](vercel.json). The configuration selects the Next.js framework preset, runs `npm run build`, and uses the framework's default output directory. For an existing Vercel project, select **Next.js** under **Framework Preset** and turn off any **Output Directory** override. Set `DATABASE_URL` as a server-side environment variable for the relevant environment. Keep the production database connection out of preview deployments unless explicitly required.
 3. Deploy, sign in over HTTPS and verify project permissions, an approved synthetic test import in a separate environment, and report generation.
 4. Have the organisation confirm access, hosting region, retention, backup and data-handling policies before entering real assessment records. Keep credentials out of version control.
 
