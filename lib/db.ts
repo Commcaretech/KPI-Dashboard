@@ -40,9 +40,9 @@ async function buildDashboard(project: Project, scope: Scope, date: string) {
       SELECT max(imported_at) FILTER (WHERE saved > 0)::text AS last, coalesce(sum(duplicates),0)::int AS duplicates,
         coalesce(sum(missing_ids),0)::int AS missing, coalesce(sum(invalid_scores),0)::int AS invalid,
         greatest(max(imported_at) FILTER (WHERE saved > 0),
-          (SELECT max(created_at) FROM audit_log WHERE project = ${project} AND action IN ('create','update')),
+          (SELECT max(created_at) FROM audit_log WHERE project = ${project} AND action IN ('create','update','delete','delete-import')),
           (SELECT max(created_at) FROM kpi_settings WHERE project = ${project}))::text AS updated
-      FROM import_history WHERE project = ${project}`,
+      FROM import_history WHERE project = ${project} AND deleted_at IS NULL`,
     project === "lharmoni" ? latestAttendanceExport() : null,
   ]);
   return { ...calculate(project, rows, scope, methods, date), imports, lastUpdate: imports?.updated ?? null, attendanceExport };

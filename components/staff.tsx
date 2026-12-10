@@ -6,10 +6,10 @@ import { api, requestJson, saveFile } from "@/lib/client-api";
 import { attendanceExportColumns, type AttendanceExportSummary } from "@/lib/attendance-export";
 import { columnGuess, columns } from "@/lib/columns";
 import type { ImportResult } from "@/lib/imports";
-import { datasetNames, defaultMethodology, fmtDay, fmtInt, instruments, projectDatasets, todaySingapore, type Dataset, type ImportDataset, type Methodology, type Project, type Row, type Scope } from "@/lib/model";
+import { centreRegistry, datasetNames, defaultMethodology, fmtDay, fmtInt, instruments, projectDatasets, todaySingapore, type Dataset, type ImportDataset, type Methodology, type Project, type Row, type Scope } from "@/lib/model";
 import { Modal } from "./charts";
 
-type HistoryItem = {id:string;filename:string;dataset:ImportDataset | "attendance-export";imported_at:string;saved:number;failed:number;duplicates:number};
+type HistoryItem = {id:string;filename:string;dataset:ImportDataset | "attendance-export";imported_at:string;saved:number;failed:number;duplicates:number;rollback_supported:boolean;deleted_at:string | null};
 type Preview = { counts:ImportResult["counts"]; token:string; sample:ImportResult["rows"]; failed:{line:number;status:string;errors:string[]}[] };
 function message(error: unknown) { return error instanceof Error ? error.message : "Request failed."; }
 function useResource<T>(project: Project, action: string, initial: T, query = "", revision = 0) {
@@ -33,11 +33,10 @@ function useResource<T>(project: Project, action: string, initial: T, query = ""
 
 export function DataManagement({ project, changed }: {project:Project;changed:()=>void}) {
   const [attendanceRevision,setAttendanceRevision] = useState(0);
+  function refreshAttendance() { setAttendanceRevision(value => value + 1); changed(); }
   return <>
-    {project === "lharmoni" && <AttendanceExportImport changed={() => {
-      setAttendanceRevision(value => value + 1); changed();
-    }}/>}
-    <ProjectDataManagement project={project} changed={changed} attendanceRevision={attendanceRevision}/>
+    {project === "lharmoni" && <AttendanceExportImport changed={refreshAttendance} revision={attendanceRevision}/>}
+    <ProjectDataManagement project={project} changed={refreshAttendance} attendanceRevision={attendanceRevision}/>
   </>;
 }
 
@@ -50,14 +49,13 @@ function AttendanceTable({ rows }: { rows: string[][] }) {
   </table></div>;
 }
 
-function AttendanceExportImport({ changed }: { changed: () => void }) {
+function AttendanceExportImport({ changed, revision }: { changed: () => void; revision: number }) {
   const [file,setFile] = useState<File | null>(null);
   const [preview,setPreview] = useState<AttendancePreview | null>(null);
   const [busy,setBusy] = useState(false);
   const [status,setStatus] = useState("");
   const [error,setError] = useState("");
   const [page,setPage] = useState(0);
-  const [revision,reload] = useState(0);
   const saved = useResource<AttendancePage | null>("lharmoni","attendance-export",null,"page=" + page,revision);
   async function upload(confirm: boolean) {
     if (!file) return;
@@ -69,7 +67,7 @@ function AttendanceExportImport({ changed }: { changed: () => void }) {
         body.set("token",preview.token);
         const result = await api<{ duplicate: boolean }>("attendance-export","lharmoni",{method:"POST",body});
         setStatus(result.duplicate ? "This attendance export has already been imported." : "Attendance export imported.");
-        setPreview(null); setPage(0); reload(value => value + 1); changed();
+        setPreview(null); setPage(0); changed();
       } else {
         setPreview(await api<AttendancePreview>("attendance-export-preview","lharmoni",{method:"POST",body}));
       }
@@ -119,6 +117,7 @@ function ProjectDataManagement({ project, changed, attendanceRevision }: {projec
   const [error,setError] = useState("");
   const [revision,refresh] = useState(0);
   const { data:history, error:historyError } = useResource<HistoryItem[]>(project,"history",[],"",revision + attendanceRevision);
+  const [deleteRun,setDeleteRun] = useState<HistoryItem | null>(null);
   const fields = columns[dataset];
 
   function reset() {setHeaders([]);setMapping({});setPreview(null);setConfirmed(false);setError("");}
@@ -207,10 +206,13 @@ function ProjectDataManagement({ project, changed, attendanceRevision }: {projec
     </section>
     <section className="panel staff-panel"><div className="panel-title"><span className="section-icon"><History size={17}/></span><div><h2>Import history</h2><p>Latest 100 runs for this project.</p></div></div>
       {historyError && <p className="error" role="alert">{historyError}</p>}
-      {history.length ? <div className="table-wrap"><table><thead><tr><th>File and dataset</th><th>Results</th></tr></thead><tbody>
+      {history.length ? <div className="table-wrap"><table><thead><tr><th>File and dataset</th><th>Results</th><th>Actions</th></tr></thead><tbody>
         {history.map(item => <tr key={item.id}><td><strong>{item.filename}</strong><br/>{item.dataset === "attendance-export" ? "L’Harmoni attendance export" : datasetNames[item.dataset]} · {fmtDay(item.imported_at)}</td>
-          <td>{item.saved} saved · {item.failed} failed · {item.duplicates} duplicates</td></tr>)}
+          <td>{item.saved} saved · {item.failed} failed · {item.duplicates} duplicates</td><td>{item.deleted_at ? "Deleted" : item.rollback_supported ? <button className="text-button" onClick={() => setDeleteRun(item)}>Delete import</button> : "Legacy run"}</td></tr>)}
       </tbody></table></div> : <p>No import history.</p>}
+      {deleteRun && <DeleteConfirmation action="delete-import" project={project} body={{id:deleteRun.id}} title="Delete import run" onClose={() => setDeleteRun(null)} onDeleted={() => {setDeleteRun(null); changed();}}>
+        Remove the records created by {deleteRun.filename}. An audit entry will be kept.
+      </DeleteConfirmation>}
     </section>
   </div>;
 }
@@ -221,6 +223,7 @@ export function Records({ project, scope, changed }: {project:Project;scope:Scop
   const [search,setSearch] = useState("");
   const [page,setPage] = useState(0);
   const [edit,setEdit] = useState<Row | "new" | null>(null);
+  const [remove,setRemove] = useState<Row | null>(null);
   const [revision,refresh] = useState(0);
   const [downloadError,setDownloadError] = useState("");
   const [filters,setFilters] = useState(scope);
@@ -255,12 +258,28 @@ export function Records({ project, scope, changed }: {project:Project;scope:Scop
       <div className="table-wrap"><table><thead><tr><th>Record ID</th><th>Member ID</th><th>Date</th><th>Details</th><th>Action</th></tr></thead>
         <tbody>{data.rows.map(row => <tr key={row.id}><td>{row.id}</td><td>{row.memberId}</td><td>{fmtDay(row.date)}</td>
           <td>{Object.entries(row.values).map(([key,value]) => key + ": " + value).join(" · ")}</td>
-          <td>{kind === "prediction" ? "Original prediction" : <button className="text-button" onClick={() => setEdit(row)}>Edit</button>}</td></tr>)}</tbody></table></div>}
+          <td>{kind === "prediction" ? "Original prediction" : <><button className="text-button" onClick={() => setEdit(row)}>Edit</button><button className="text-button" onClick={() => setRemove(row)}>Delete</button></>}</td></tr>)}</tbody></table></div>}
     <div className="button-row pagination"><button className="button" disabled={!page || loading} onClick={() => setPage(page-1)}><ChevronLeft size={15}/> Previous</button>
       <span>Page {page+1}</span><button className="button" disabled={!data.more || loading} onClick={() => setPage(page+1)}>Next <ChevronRight size={15}/></button></div>
+    {remove && <DeleteConfirmation action="delete-record" project={project} body={{id:remove.id,kind,revision:remove.revision}} title="Delete record" onClose={() => setRemove(null)} onDeleted={() => {setRemove(null);setPage(0);refresh(value => value+1);changed();}}>
+      Remove this {datasetNames[kind].toLowerCase()} record for Member ID {remove.memberId}. An audit entry will be kept.
+    </DeleteConfirmation>}
     {edit && <RecordEditor project={project} kind={kind} prior={edit === "new" ? null : edit} onClose={() => setEdit(null)}
       saved={() => {setEdit(null);refresh(value => value+1);changed();}}/>}
   </section>;
+}
+function DeleteConfirmation({ action, project, body, title, children, onClose, onDeleted }: { action:"delete-record" | "delete-import"; project:Project; body:object; title:string; children:React.ReactNode; onClose:()=>void; onDeleted:()=>void }) {
+  const [busy,setBusy] = useState(false);
+  const [error,setError] = useState("");
+  async function confirm() {
+    setBusy(true); setError("");
+    try { await api(action,project,requestJson(body)); onDeleted(); }
+    catch (error) { setError(message(error)); setBusy(false); }
+  }
+  return <Modal title={title} onClose={() => { if (!busy) onClose(); }}>
+    <p>{children}</p>{error && <p role="alert" className="error">{error}</p>}
+    <div className="button-row"><button className="button" onClick={onClose} disabled={busy}>Cancel</button><button className="button danger" onClick={() => void confirm()} disabled={busy}>Confirm deletion</button></div>
+  </Modal>;
 }
 function RecordEditor({project,kind,prior,onClose,saved}: {project:Project;kind:Dataset;prior:Row|null;onClose:()=>void;saved:()=>void}) {
   const fields = columns[kind];
@@ -282,7 +301,7 @@ function RecordEditor({project,kind,prior,onClose,saved}: {project:Project;kind:
       {fields.map(field => {
         const change = (value:string) => setValues({...values,[field.key]:value});
         return <label key={field.key}>{field.label}{field.required ? " *" : ""}
-          {field.choices || field.type === "boolean" ? <select required={field.required} value={values[field.key]} onChange={event => change(event.target.value)}>
+          {field.key === "centre" ? <select required value={values[field.key]} onChange={event => change(event.target.value)}><option value="">Select centre</option>{centreRegistry.map(centre => <option key={centre}>{centre}</option>)}</select> : field.choices || field.type === "boolean" ? <select required={field.required} value={values[field.key]} onChange={event => change(event.target.value)}>
             <option value="">Select</option>{(field.choices ?? ["true","false"]).map(choice => <option key={choice} value={choice}>{choice === "true" ? "Yes" : choice === "false" ? "No" : choice}</option>)}
           </select> : <input required={field.required} value={values[field.key]} readOnly={!!prior && (field.key === "memberId" || field.key === "id")}
             type={field.type === "date" ? "date" : field.type === "number" ? "number" : "text"} onChange={event => change(event.target.value)}/>}
@@ -308,10 +327,16 @@ function SettingsForm({project,initial,changed}: {project:Project;initial:Method
   const set = <K extends keyof Methodology>(key:K,value:Methodology[K]) => {setDraft(old => ({...old,[key]:value}));setSaved("");};
   const check = (key:"onboardingApproved"|"riskApproved"|"latestPredictionApproved"|"participationApproved"|"outcomeApproved"|"requireAll"|"declineDisqualifies", label:string) =>
     <label className="checkbox"><input type="checkbox" checked={draft[key]} onChange={event => set(key,event.target.checked)}/>{label}</label>;
-  const text = (key:"onboardingDefinition"|"riskDefinition"|"participationDefinition"|"outcomeDefinition", label:string) =>
+  const text = (key:"onboardingDefinition"|"riskDefinition"|"participationDefinition"|"outcomeDefinition"|"outcomeTargetReference", label:string) =>
     <label>{label}<textarea value={draft[key]} maxLength={2000} onChange={event => set(key,event.target.value)}/></label>;
   const number = (key:"minSessions"|"riskDueDays"|"followupMinDays"|"followupMaxDays",label:string) =>
     <label>{label}<input type="number" min={1} value={draft[key] ?? ""} onChange={event => set(key,event.target.value ? Number(event.target.value) : null)}/></label>;
+  const target = (key: keyof Methodology["targets"], label: string) => <label>{label}<input type="number" required min={key === "risk" || key === "health" ? 0.01 : 1} max={key === "risk" || key === "health" ? 100 : 1_000_000} step={key === "risk" || key === "health" ? 0.01 : 1} value={draft.targets[key] || ""} onChange={event => {
+    const value = Number(event.target.value);
+    const approval = { onboarding:"onboardingApproved",risk:"riskApproved",participation:"participationApproved",health:"outcomeApproved" } as const;
+    setDraft(old => ({...old, targets:{...old.targets,[key]:value},[approval[key]]:false,...(key === "health" ? {outcomeTargetReference:""} : {}) }));
+    setSaved("");
+  }}/></label>;
   async function save(event:FormEvent) {
     event.preventDefault();setBusy(true);setError("");setSaved("");
     try {
@@ -323,15 +348,15 @@ function SettingsForm({project,initial,changed}: {project:Project;initial:Method
     <div><h2>Operational definitions</h2><p>Current version {draft.version}. Mark a rule approved only after the organisation confirms the methodology.</p></div>
     <label>Effective date<input type="date" value={draft.effectiveDate} max={todaySingapore()} required onChange={event => set("effectiveDate",event.target.value)}/></label>
     {project === "april" ? <>
-      <fieldset><legend>Senior onboarding</legend>{text("onboardingDefinition","Qualifying onboarding definition")}{check("onboardingApproved","Onboarding definition approved")}</fieldset>
-      <fieldset><legend>Risk identification</legend>{text("riskDefinition","Confirmed staff at-risk definition")}{check("latestPredictionApproved","Latest prediction and linked latest staff review rule approved")}
+      <fieldset><legend>Senior onboarding</legend>{target("onboarding","Onboarding target (seniors)")}{text("onboardingDefinition","Qualifying onboarding definition")}{check("onboardingApproved","Onboarding definition approved")}</fieldset>
+      <fieldset><legend>Risk identification</legend>{target("risk","Risk validation target (%)")}{text("riskDefinition","Confirmed staff at-risk definition")}{check("latestPredictionApproved","Latest prediction and linked latest staff review rule approved")}
         <label>Inconclusive assessments<select value={draft.inconclusive} onChange={event => set("inconclusive",event.target.value as Methodology["inconclusive"])}>
           <option value="pending">Definition pending · exclude provisionally</option><option value="exclude">Exclude</option><option value="include">Include as unconfirmed</option></select></label>
         {number("riskDueDays","Approved assessment due rule in days (optional)")}{check("riskApproved","Risk validation methodology approved")}</fieldset>
     </> : <>
-      <fieldset><legend>Programme participation</legend>{text("participationDefinition","Qualifying participation definition")}
+      <fieldset><legend>Programme participation</legend>{target("participation","Participation target (seniors)")}{text("participationDefinition","Qualifying participation definition")}
         {number("minSessions","Minimum number of distinct sessions (optional)")}{check("participationApproved","Participation definition approved")}</fieldset>
-      <fieldset><legend>Health outcome achievement</legend>{text("outcomeDefinition","Approved outcome definition")}
+      <fieldset><legend>Health outcome achievement</legend>{target("health","Health outcome target (%)")}{text("outcomeTargetReference","Funding team target approval reference")}{text("outcomeDefinition","Approved outcome definition")}
         <div className="form-grid two">{number("followupMinDays","Minimum days from baseline")}{number("followupMaxDays","Maximum days from baseline")}</div>
         <div className="button-row">{(["SPPB","MMSE"] as const).map(domain => <label key={domain} className="checkbox"><input type="checkbox"
           checked={draft.requiredDomains.includes(domain)} onChange={event => set("requiredDomains",event.target.checked ? [...draft.requiredDomains,domain] : draft.requiredDomains.filter(value => value !== domain))}/>{domain}</label>)}</div>

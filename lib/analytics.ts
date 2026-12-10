@@ -1,10 +1,10 @@
-import { defaultMethodology, domains, instruments, tiers, todaySingapore, tools, type Dataset, type Instrument, type Methodology, type Project, type Row, type Scope } from "./model";
+import { canonicalCentre, centreRegistry, defaultMethodology, defaultTargets, fmtInt, domains, instruments, tiers, todaySingapore, tools, type Dataset, type Instrument, type Methodology, type Project, type Row, type Scope } from "./model";
 
 export type Status = "Target achieved" | "Below target" | "Not available" | "Definition pending" | "Provisional";
 export type Kpi = {
   id: string; label: string; actual: number | null; target: number; numerator: number | null;
   denominator: number | null; excluded: number; pending: number; availability: "available" | "unavailable";
-  status: Status; approval: "approved" | "pending"; calculationDate: string; version: number; scope: "Project cumulative";
+  status: Status; approval: "approved" | "pending"; calculationDate: string; effectiveDate: string; version: number; scope: "Project cumulative";
   formula: string; included: string; excludedRule: string; limitations: string;
 };
 export type Point = { label: string; count: number; color?: string };
@@ -29,11 +29,11 @@ const score = (row: Row) => Number(row.values.score);
 const within = (row: Row, scope: Scope) => (!scope.from || row.date >= scope.from) && (!scope.to || row.date <= scope.to);
 const dateProject = (rows: Row[], cutoff: string) => rows.filter(r => r.date <= cutoff);
 
-function measure(input: Omit<Kpi, "availability" | "status" | "calculationDate" | "version" | "scope">, methods: Methodology, now: string): Kpi {
+function measure(input: Omit<Kpi, "availability" | "status" | "calculationDate" | "effectiveDate" | "version" | "scope">, methods: Methodology, now: string): Kpi {
   const { actual, target, approval } = input;
   const status = actual === null ? (approval === "pending" ? "Definition pending" : "Not available") :
     approval === "pending" ? "Provisional" : actual >= target ? "Target achieved" : "Below target";
-  return { ...input, status, availability: actual === null ? "unavailable" : "available", calculationDate: now, version: methods.version, scope: "Project cumulative" };
+  return { ...input, status, availability: actual === null ? "unavailable" : "available", calculationDate: now, effectiveDate: methods.effectiveDate, version: methods.version, scope: "Project cumulative" };
 }
 
 function analyseRisk(predictions: Row[], validations: Row[]) {
@@ -172,9 +172,12 @@ export function calculate(project: Project, input: Row[], scope: Scope = {}, met
   const rows = dateProject(input, now);
   const byKind = group(rows, r => r.kind);
   const kind = (name: Dataset) => byKind.get(name) ?? [];
-  const registry = kind("registry");
+  const registry = kind("registry").map(row => ({ ...row, values: { ...row.values, centre: canonicalCentre(values(row,"centre")) ?? values(row,"centre") } }));
+  const healthTargetPending = project === "lharmoni" && !methods.outcomeTargetReference.trim();
+  const targets = { ...methods.targets, health: healthTargetPending ? defaultTargets.health : methods.targets.health };
   const enrolments = kind("study");
-  const members = new Set(registry.filter(r => !scope.centre || r.values.centre === scope.centre).map(r => r.memberId));
+  const selectedCentre = scope.centre && (canonicalCentre(scope.centre) ?? scope.centre);
+  const members = new Set(registry.filter(r => !selectedCentre || r.values.centre === selectedCentre).map(r => r.memberId));
   const cutoff = scope.to && scope.to < now ? scope.to : now;
   const cohortMembers = unique(latest(enrolments.filter(r => r.date <= cutoff)).filter(r => r.values.cohort === scope.cohort && r.values.eligible !== false));
   const scoped = (rows: Row[]) => rows.filter(r => (!scope.centre || members.has(r.memberId)) && (!scope.cohort || cohortMembers.has(r.memberId)));
@@ -196,13 +199,13 @@ export function calculate(project: Project, input: Row[], scope: Scope = {}, met
   const outcomes = analyseOutcomes(study, scope, methods, cutoff);
   const riskApproved = methods.riskApproved && methods.latestPredictionApproved && (methods.inconclusive !== "pending" || !totalRisk.inconclusive);
   const kpis = project === "april" ? [
-    measure({ id: "onboarding", label: "Senior Onboarding", actual: onboarding.length ? onboarded : null, target: 1000,
-      numerator: onboarding.length ? onboarded : null, denominator: 1000, excluded: unique(onboarding).size - onboarded, pending: 0,
-      approval: methods.onboardingApproved ? "approved" : "pending", formula: "Unique qualified seniors ÷ 1,000 × 100",
+    measure({ id: "onboarding", label: "Senior Onboarding", actual: onboarding.length ? onboarded : null, target: targets.onboarding,
+      numerator: onboarding.length ? onboarded : null, denominator: targets.onboarding, excluded: unique(onboarding).size - onboarded, pending: 0,
+      approval: methods.onboardingApproved ? "approved" : "pending", formula: "Unique qualified seniors ÷ " + fmtInt(targets.onboarding) + " × 100",
       included: "Count each Member ID with a qualifying onboarding record once.", excludedRule: "Records marked non-qualifying and repeated Member IDs.",
       limitations: methods.onboardingDefinition || "Qualifying records use the imported confirmation flag. The official onboarding definition awaits approval.",
     }, methods, now),
-    measure({ id: "risk", label: "Risk Identification Validation", actual: percent(totalRisk.yes, assessed), target: 80,
+    measure({ id: "risk", label: "Risk Identification Validation", actual: percent(totalRisk.yes, assessed), target: targets.risk,
       numerator: kind("prediction").length ? totalRisk.yes : null, denominator: kind("prediction").length ? assessed : null, excluded: includeInconclusive ? 0 : totalRisk.inconclusive,
       pending: totalRisk.pending + totalRisk.review, approval: riskApproved ? "approved" : "pending",
       formula: "Confirmed at-risk seniors ÷ eligible assessed AI-flagged seniors × 100",
@@ -211,22 +214,22 @@ export function calculate(project: Project, input: Row[], scope: Scope = {}, met
       limitations: [methods.riskDefinition || "The at-risk definition awaits approval.", methods.latestPredictionApproved ? "" : "The latest-prediction rule awaits approval.", methods.inconclusive === "pending" ? "Treatment of inconclusive cases awaits confirmation." : ""].filter(Boolean).join(" "),
     }, methods, now),
   ] : [
-    measure({ id: "participation", label: "Programme Participation", actual: attendance.length ? participants : null, target: 1000,
-      numerator: attendance.length ? participants : null, denominator: 1000, excluded: unique(attendance).size - participants, pending: 0,
-      approval: methods.participationApproved ? "approved" : "pending", formula: "Unique qualifying participants ÷ 1,000 × 100",
+    measure({ id: "participation", label: "Programme Participation", actual: attendance.length ? participants : null, target: targets.participation,
+      numerator: attendance.length ? participants : null, denominator: targets.participation, excluded: unique(attendance).size - participants, pending: 0,
+      approval: methods.participationApproved ? "approved" : "pending", formula: "Unique qualifying participants ÷ " + fmtInt(targets.participation) + " × 100",
       included: methods.minSessions === null ? "Attended participation records explicitly marked qualifying, counted once per Member ID." :
         "Qualifying attendance with at least " + methods.minSessions + " distinct recorded sessions per Member ID.",
       excludedRule: "Non-attendance, records marked non-qualifying and seniors below a configured minimum.",
       limitations: methods.participationDefinition || "The qualifying participation definition and whether a minimum applies await approval.",
     }, methods, now),
-    measure({ id: "health", label: "Health Outcome Achievement", actual: percent(allOutcomes.successCount, allOutcomes.comparable), target: 60,
+    measure({ id: "health", label: "Health Outcome Achievement", actual: percent(allOutcomes.successCount, allOutcomes.comparable), target: targets.health,
       numerator: allOutcomes.canClassify && totalStudy.members.size ? allOutcomes.successCount : null,
       denominator: allOutcomes.canClassify && totalStudy.members.size ? allOutcomes.comparable : null,
       excluded: allOutcomes.incomplete + totalStudy.ineligible, pending: allOutcomes.awaiting,
-      approval: methods.outcomeApproved ? "approved" : "pending", formula: "Eligible tracked seniors with improved or maintained outcomes ÷ eligible tracked seniors with comparable assessments × 100",
+      approval: !healthTargetPending && methods.outcomeApproved ? "approved" : "pending", formula: "Eligible tracked seniors with improved or maintained outcomes ÷ eligible tracked seniors with comparable assessments × 100",
       included: "One result per study senior. Compare the earliest baseline with the first eligible same-version year-one follow-up.",
       excludedRule: "Ineligible enrolments, missing pairs and out-of-window or version-mismatched pairs. GDS is supplementary.",
-      limitations: [methods.outcomeDefinition, methods.requiredDomains.join(" + ") + (methods.requireAll ? " all required." : " at least one required."),
+      limitations: [healthTargetPending ? "Funding team confirmation is pending for the reported 60% versus 80% target discrepancy." : "Target confirmed in Settings. " + methods.outcomeTargetReference, methods.outcomeDefinition, methods.requiredDomains.join(" + ") + (methods.requireAll ? " all required." : " at least one required."),
         methods.success === "either" ? "Improvement or maintenance in either domain qualifies." : "All comparable required domains must improve or maintain.",
         methods.declineDisqualifies ? "A decline in a comparable required domain disqualifies." : "A decline in another domain has no separate veto.",
         allOutcomes.canPair ? "Annual window: " + methods.followupMinDays + "–" + methods.followupMaxDays + " days from baseline." : "Annual follow-up window awaits configuration.",
@@ -285,8 +288,8 @@ export function calculate(project: Project, input: Row[], scope: Scope = {}, met
   }
   const reportAssessed = reportRisk.yes + reportRisk.no + reportRisk.inconclusive;
   return {
-    project, scope, kpis, methods, insights, recordCount: input.length,
-    filters: { centres: [...new Set(registry.map(r => values(r,"centre")).filter(Boolean))].sort(),
+    project, scope, kpis, healthTargetPending, methods, insights, recordCount: input.length,
+    filters: { centres: [...new Set([...centreRegistry, ...registry.map(r => values(r,"centre")).filter(Boolean)])].sort(),
       cohorts: [...new Set(enrolments.map(r => values(r,"cohort")).filter(Boolean))].sort() },
     risk: { total: riskPresent ? reportRisk.total : null, assessed: riskPresent ? reportAssessed : null,
       pending: riskPresent ? reportRisk.pending : null, review: riskPresent ? reportRisk.review : null,

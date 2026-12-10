@@ -28,6 +28,15 @@ test("approval requires explicit definitions and complete windows",() => {
   assert.equal(fmtPct(0),"0%");
   assert.equal(fmtPct(null),"—");
 });
+test("centre aliases are canonical and unknown registry centres fail validation", () => {
+  assert.equal(normalizeRecord("registry",{memberId:"0042",centre:"nanyang"}).row?.values.centre,"Tzu Chi SEEN @ Nanyang");
+  assert.match(normalizeRecord("registry",{memberId:"0042",centre:"Unknown centre"}).errors.join(" "),/Unknown centre/);
+});
+test("the reported health target can change only with a funding reference", () => {
+  const draft = {...defaultMethodology,effectiveDate:todaySingapore(),targets:{...defaultMethodology.targets,health:80}};
+  assert.equal(settingsSchema.safeParse(draft).success,false);
+  assert.equal(settingsSchema.safeParse({...draft,outcomeTargetReference:"Synthetic review decision"}).success,true);
+});
 test("migration enforces project scoping, prediction relationships and uniqueness", async () => {
   const db = new PGlite();
   try {

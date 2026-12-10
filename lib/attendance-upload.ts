@@ -15,11 +15,13 @@ export async function uploadAttendanceExport(file: File, actor: string, token: s
   if (token !== id) throw new Error("The file changed. Preview it again before importing.");
   const filename = file.name.slice(0, 180);
   return await sql.begin(async tx => {
+    await tx`SELECT id FROM projects WHERE id = 'lharmoni' FOR UPDATE`;
     const saved = await tx`INSERT INTO lharmoni_attendance_exports (id, filename, summary, source_rows)
       VALUES (${id}, ${filename}, ${tx.json(summary)}, ${tx.json(sourceRows)}) ON CONFLICT DO NOTHING RETURNING id`;
     if (!saved.length) return { duplicate: true };
-    await tx`INSERT INTO import_history (project,dataset,filename,actor,saved,failed,duplicates,missing_ids,invalid_scores)
-      VALUES ('lharmoni','attendance-export',${filename},${actor},${summary.rows},0,0,${summary.missingMemberIds},0)`;
+    const [run] = await tx<{ id: string }[]>`INSERT INTO import_history (project,dataset,filename,actor,saved,failed,duplicates,missing_ids,invalid_scores,rollback_supported)
+      VALUES ('lharmoni','attendance-export',${filename},${actor},${summary.rows},0,0,${summary.missingMemberIds},0,true) RETURNING id::text`;
+    await tx`UPDATE lharmoni_attendance_exports SET import_id = ${run.id} WHERE id = ${id}`;
     return { duplicate: false };
   });
 }

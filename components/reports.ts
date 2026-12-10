@@ -23,8 +23,8 @@ export async function downloadReport(format: "pdf" | "excel", reports: Dashboard
       rows.push(["AAC Project Outcomes Dashboard · "+projectInfo[report.project].name]);
       rows.push(["Reporting dates",reportingLabel(report.scope),"Centre",report.scope.centre ?? "All centres","Cohort",report.scope.cohort ?? "All cohorts"]);
       rows.push(["Generated",generated,"Last successful import",fmtDay(report.lastUpdate)]);
-      rows.push([],["Funding KPI","Actual","Target","Numerator","Denominator","Status","Approval","Exclusions","Pending","Scope","Methodology version","Limitations"]);
-      for (const kpi of report.kpis) rows.push([kpi.label,kpiValue(kpi),kpiTarget(kpi),kpi.numerator,kpi.denominator,kpi.status,kpi.approval,kpi.excluded,kpi.pending,kpi.scope,kpi.version,kpi.limitations]);
+      rows.push([],["Funding KPI","Actual","Target","Numerator","Denominator","Status","Approval","Exclusions","Pending","Scope","Methodology version","Effective date","Limitations"]);
+      for (const kpi of report.kpis) rows.push([kpi.label,kpiValue(kpi),kpiTarget(kpi),kpi.numerator,kpi.denominator,kpi.status,kpi.approval,kpi.excluded,kpi.pending,kpi.scope,kpi.version,kpi.effectiveDate || null,kpi.limitations]);
       for (const chart of charts(report)) {rows.push([],[chart.name],...chart.rows);}
       rows.push([],["Management insights"],...report.insights.map(row => [row.title,row.body]),[],["Data limitations"]);
       if (report.project === "lharmoni") {
@@ -60,7 +60,7 @@ export async function downloadReport(format: "pdf" | "excel", reports: Dashboard
     for (const kpi of report.kpis) {
       write(kpi.label + "  |  " + kpiValue(kpi) + "  |  Target " + kpiTarget(kpi),12,true);
       write(kpi.status + " | " + fmtInt(kpi.numerator) + " / " + fmtInt(kpi.denominator) + " | Methodology v" + kpi.version + " (" + kpi.approval + ")");
-      write(kpi.scope + " | " + kpi.limitations);
+      write(kpi.scope + (kpi.effectiveDate ? " | Effective " + kpi.effectiveDate : "") + " | " + kpi.limitations);
       y+=2;
     }
     for (const chart of charts(report)) {

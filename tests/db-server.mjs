@@ -8,7 +8,7 @@ const db = postgres(url,{max:1,prepare:false});
 try {
   const [schema] = await db`SELECT count(*)::int AS tables FROM pg_tables WHERE schemaname = 'public'`;
   if (schema.tables) throw new Error("The test database must have an empty public schema.");
-  for (const filename of ["001_initial.sql", "002_lharmoni_attendance.sql"]) {
+  for (const filename of ["001_initial.sql", "002_lharmoni_attendance.sql", "003_import_provenance.sql"]) {
     const migration = await readFile(new URL("../db/" + filename,import.meta.url),"utf8");
     await db.begin(tx => tx.unsafe(migration));
   }

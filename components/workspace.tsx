@@ -5,7 +5,7 @@ import Link from "next/link";
 import { Activity, ArrowDownToLine, CalendarDays, ChevronDown, ChevronLeft, ChevronRight, CircleHelp, ClipboardList, Database, FileSpreadsheet, HeartPulse, History, Maximize, Moon, Printer, RotateCcw, Settings2, SlidersHorizontal, Sun, X } from "lucide-react";
 import type { DashboardData } from "@/lib/db";
 import { emptyScope, fmtDay, fmtInt, projectInfo, projects, reportingLabel, type Project, type Scope } from "@/lib/model";
-import { Additional, DeepDive, ExecutiveMetrics, Insights, OfficialPerformance, PrimaryAnalysis, ProjectIntro } from "./overview";
+import { Additional, DeepDive, ExecutiveMetrics, FundingDataQuality, Insights, OfficialPerformance, PrimaryAnalysis, ProjectIntro } from "./overview";
 import { Modal } from "./charts";
 import { DataManagement, Records, Settings } from "./staff";
 import { api } from "@/lib/client-api";
@@ -129,17 +129,18 @@ export function Workspace({initial,canManage,preview}: {initial:DashboardData;ca
   }
 
   const ready = !busy && !failure && data.project === current && getKey(current,data.scope) === getKey(current,activeScope);
+  const slideData = slide !== null && ready ? data : null;
   const themeButton = <button type="button" className="icon-button theme-button" onClick={() => {localStorage.setItem("aac-theme",dark ? "light" : "dark");setDark(!dark);}} aria-label="Toggle light and dark mode" aria-pressed={dark} title={dark ? "Switch to light mode" : "Switch to dark mode"} suppressHydrationWarning>{dark ? <Sun size={17}/> : <Moon size={17}/>}</button>;
   const unavailable = <div className="panel fetch-state" role={failure ? "alert" : "status"}>{failure || "Loading project dashboard…"}
     {failure && validScopes(activeScope) && <button className="button" onClick={invalidateData}>Retry</button>}</div>;
   return <div className={"workspace " + current}>
     <div className="app-screen">
     {slide !== null ? <main className="presentation">
-      <header className="presentation-head"><div><span className="eyebrow">{projectInfo[current].name} · {reportingLabel(activeScope)}</span><h1>{slides[slide].title}</h1></div>
+      <header className="presentation-head"><div>{slideData && <span className="eyebrow">{projectInfo[slideData.project].name} · {reportingLabel(slideData.scope)}</span>}<h1>{slides[slide].title}</h1></div>
         <div className="header-actions">{themeButton}<button className="button" onClick={exit}><X size={16}/> Exit</button></div></header>
-      <div className="presentation-body" key={slide}>{ready ? slide % 2 === 0 ?
-        <><ExecutiveMetrics data={data}/><OfficialPerformance data={data}/><PrimaryAnalysis data={data}/><Insights data={data}/></> :
-        <DeepDive data={data}/> : unavailable}</div>
+      <div className="presentation-body" key={slide}>{slideData ? slide % 2 === 0 ?
+        <><ExecutiveMetrics data={slideData}/><OfficialPerformance data={slideData}/><PrimaryAnalysis data={slideData}/><Insights data={slideData}/></> :
+        <DeepDive data={slideData}/> : unavailable}</div>
       <footer className="presentation-footer"><button className="button" onClick={() => move(-1)}><ChevronLeft size={16}/> Previous</button>
         <span>Page {slide + 1} of {slides.length}</span>
         <button className="button" onClick={() => move(1)}>Next <ChevronRight size={16}/></button></footer>
@@ -196,7 +197,7 @@ export function Workspace({initial,canManage,preview}: {initial:DashboardData;ca
                 <p>Workbook totals cover the full export. The AAP flag is shown as supplied. The programme participation funding KPI uses qualifying, dated attendance.</p>
               </>}
             </section>}
-            <OfficialPerformance data={data}/><PrimaryAnalysis data={data}/><Insights data={data}/><Additional data={data}/>
+            <FundingDataQuality data={data}/><OfficialPerformance data={data}/><PrimaryAnalysis data={data}/><Insights data={data}/><Additional data={data}/>
           </div> : unavailable}
         </> : <div className="staff-page" key={project + view}>
           <div className="staff-page-head"><span className="eyebrow">{projectInfo[project].name}</span>

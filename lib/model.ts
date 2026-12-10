@@ -38,7 +38,18 @@ export const projectDatasets: Record<Project, ImportDataset[]> = {
   lharmoni: ["registry", "participation", "assessment", "baseline", "followup", "study"],
 };
 export type Threshold = { improve: number; decline: number };
+export const defaultTargets = { onboarding: 1000, risk: 80, participation: 1000, health: 60 };
+export const centreRegistry = ["Tzu Chi SEEN @ Bukit Batok", "Tzu Chi SEEN @ Nanyang"] as const;
+export function centreNames(centre: typeof centreRegistry[number]) {
+  const location = centre.split(" @ ")[1].toLowerCase();
+  return [location, "seen @ " + location, centre.toLowerCase()];
+}
+export function canonicalCentre(value: string) {
+  const name = value.trim().toLowerCase();
+  return centreRegistry.find(centre => centreNames(centre).includes(name));
+}
 export type Methodology = {
+  targets: typeof defaultTargets; outcomeTargetReference: string;
   version: number; effectiveDate: string; onboardingApproved: boolean; onboardingDefinition: string;
   riskApproved: boolean; riskDefinition: string; inconclusive: "pending" | "exclude" | "include";
   latestPredictionApproved: boolean;
@@ -49,6 +60,7 @@ export type Methodology = {
   riskDueDays: number | null; thresholds: Partial<Record<Instrument, Threshold>>;
 };
 export const defaultMethodology: Methodology = {
+  targets: defaultTargets, outcomeTargetReference: "",
   version: 0, effectiveDate: "", onboardingApproved: false, onboardingDefinition: "",
   riskApproved: false, riskDefinition: "", inconclusive: "pending", latestPredictionApproved: false,
   participationApproved: false, participationDefinition: "", minSessions: null,

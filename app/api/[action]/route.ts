@@ -1,12 +1,14 @@
 import { NextRequest, NextResponse } from "next/server";
 import { uploadAttendanceExport } from "@/lib/attendance-upload";
+import { deleteImportRun, deleteRecord } from "@/lib/delete-records";
 import { getDashboard, getMethods, invalidate, isDataset, privateWorkspaceEnabled, scopeFrom, sql } from "@/lib/db";
 import { mapSheet, previewToken, readSheet, runImport, saveRecord } from "@/lib/imports";
-import { datasetNames, projectDatasets, type Dataset, type ImportDataset, type Project, type Row } from "@/lib/model";
+import { canonicalCentre, centreNames, datasetNames, projectDatasets, todaySingapore, type Dataset, type ImportDataset, type Project, type Row } from "@/lib/model";
 import { settingsSchema } from "@/lib/settings";
 
 export const runtime = "nodejs";
-const headers = { "Cache-Control": "private, no-store" };
+const revision = process.env.VERCEL_GIT_COMMIT_SHA;
+const headers = { "Cache-Control": "private, no-store", ...(revision && /^[a-f0-9]{40}$/i.test(revision) ? { "X-AAC-Revision": revision } : {}) };
 const json = (value: unknown, status = 200) => NextResponse.json(value, { status, headers });
 const denied = () => json({ error: "Access denied." }, 403);
 const unknown = () => json({ error: "Unknown request." }, 404);
@@ -24,16 +26,21 @@ function recordQuery(req: NextRequest, project: Project, kind: Dataset, limit: n
   const scope = scopeFrom(req.nextUrl.searchParams);
   const member = req.nextUrl.searchParams.get("member")?.trim().slice(0,120) || null;
   const centre = scope.centre ?? null;
+  const known = centre && canonicalCentre(centre);
+  const centreAliases = known ? centreNames(known) : centre ? [centre.toLowerCase()] : [];
   const cohort = scope.cohort ?? null;
-  const cohortFilter = sql`AND (${cohort}::text IS NULL OR EXISTS (
-    SELECT 1 FROM project_records e WHERE e.project = s.project AND e.member_id = s.member_id
-      AND e.kind = 'study' AND e.data->>'cohort' = ${cohort} AND e.data->>'eligible' = 'true'
+  const asOf = scope.to && scope.to < todaySingapore() ? scope.to : todaySingapore();
+  const cohortFilter = sql`AND (${cohort}::text IS NULL OR ${cohort} = (
+    SELECT CASE WHEN e.data->>'eligible' = 'true' THEN e.data->>'cohort' END
+    FROM project_records e WHERE e.project = s.project AND e.member_id = s.member_id
+      AND e.kind = 'study' AND e.record_date <= ${asOf}
+    ORDER BY e.record_date DESC, e.id DESC LIMIT 1
   ))`;
   if (kind === "registry") return sql<Row[]>`
     SELECT member_id AS id, member_id AS "memberId", to_char(created_at AT TIME ZONE 'Asia/Singapore','YYYY-MM-DD') AS date,
       'registry' AS kind, jsonb_build_object('centre',centre) AS values, revision
     FROM seniors s WHERE project = ${project} AND (${member}::text IS NULL OR member_id = ${member})
-      AND (${centre}::text IS NULL OR centre = ${centre}) ${cohortFilter}
+      AND (${centre}::text IS NULL OR lower(btrim(centre)) = ANY(${centreAliases}::text[])) ${cohortFilter}
       AND (${scope.from ?? null}::date IS NULL OR (created_at AT TIME ZONE 'Asia/Singapore')::date >= ${scope.from ?? null}::date)
       AND (${scope.to ?? null}::date IS NULL OR (created_at AT TIME ZONE 'Asia/Singapore')::date <= ${scope.to ?? null}::date)
     ORDER BY member_id LIMIT ${limit} OFFSET ${offset}`;
@@ -41,7 +48,7 @@ function recordQuery(req: NextRequest, project: Project, kind: Dataset, limit: n
     SELECT r.id, r.member_id AS "memberId", r.record_date::text AS date, r.kind, r.data AS values, r.revision
     FROM project_records r JOIN seniors s USING (project,member_id)
     WHERE r.project = ${project} AND r.kind = ${kind} AND (${member}::text IS NULL OR r.member_id = ${member})
-      AND (${centre}::text IS NULL OR s.centre = ${centre}) ${cohortFilter}
+      AND (${centre}::text IS NULL OR lower(btrim(s.centre)) = ANY(${centreAliases}::text[])) ${cohortFilter}
       AND (${scope.from ?? null}::date IS NULL OR r.record_date >= ${scope.from ?? null}::date)
       AND (${scope.to ?? null}::date IS NULL OR r.record_date <= ${scope.to ?? null}::date)
     ORDER BY r.record_date DESC,r.id DESC LIMIT ${limit} OFFSET ${offset}`;
@@ -82,7 +89,7 @@ export async function GET(req: NextRequest, context: Context) {
     }
   }
   if (action === "history") {
-    const rows = await sql`SELECT id::text, filename, dataset, imported_at, saved, failed, duplicates
+    const rows = await sql`SELECT id::text, filename, dataset, imported_at, saved, failed, duplicates, rollback_supported, deleted_at
       FROM import_history WHERE project = ${project} ORDER BY imported_at DESC LIMIT 100`;
     return json(rows);
   }
@@ -109,7 +116,7 @@ export async function GET(req: NextRequest, context: Context) {
 
 export async function POST(req: NextRequest, context: Context) {
   const { action } = await context.params;
-  if (!["settings", "record", "columns", "preview", "import", "attendance-export-preview", "attendance-export"].includes(action)) return unknown();
+  if (!["settings", "record", "delete-record", "delete-import", "columns", "preview", "import", "attendance-export-preview", "attendance-export"].includes(action)) return unknown();
   if (!sql || !privateWorkspaceEnabled) return denied();
   const origin = req.headers.get("origin");
   const fetchSite = req.headers.get("sec-fetch-site");
@@ -121,6 +128,20 @@ export async function POST(req: NextRequest, context: Context) {
   const project = projectFrom(req);
   if (!project) return json({ error: "Choose a valid project." }, 400);
   try {
+    if (action === "delete-record" || action === "delete-import") {
+      const body = await req.json();
+      if (typeof body?.id !== "string" || !body.id || body.id.length > 120) return json({ error: "Choose a valid record or import run." }, 400);
+      if (action === "delete-import") {
+        const result = await deleteImportRun(project, body.id, workspaceActor);
+        invalidate(project);
+        return json(result);
+      }
+      if (typeof body.kind !== "string" || !isDataset(body.kind) || !projectDatasets[project].includes(body.kind) ||
+          !Number.isInteger(body.revision) || body.revision < 1) return json({ error: "Choose a valid record revision." }, 400);
+      await deleteRecord(project, body.kind, body.id, body.revision, workspaceActor);
+      invalidate(project);
+      return json({ success: true });
+    }
     if (action === "attendance-export-preview" || action === "attendance-export") {
       if (project !== "lharmoni") return unknown();
       const form = await req.formData();

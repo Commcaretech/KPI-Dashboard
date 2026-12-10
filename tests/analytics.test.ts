@@ -4,6 +4,22 @@ import { calculate } from "../lib/analytics";
 import { defaultMethodology, type Instrument, type Methodology, type Row } from "../lib/model";
 
 const now = "2026-12-09";
+
+test("custom targets keep count and percentage calculations and flag unresolved health targets", () => {
+  const settings = {...defaultMethodology,version:2,effectiveDate:"2026-01-01",
+    targets:{onboarding:750,risk:82,participation:900,health:80}};
+  const april = calculate("april",[],{},settings,now);
+  assert.deepEqual(april.kpis.map(item => item.target),[750,82]);
+  assert.equal(april.kpis[0].denominator,750);
+  assert.equal(april.kpis[0].effectiveDate,"2026-01-01");
+  const draft = calculate("lharmoni",[],{},settings,now);
+  assert.deepEqual(draft.kpis.map(item => item.target),[900,60]);
+  assert.equal(draft.healthTargetPending,true);
+  const confirmed = calculate("lharmoni",[],{}, {...settings,outcomeTargetReference:"Synthetic funding approval"},now);
+  assert.equal(confirmed.kpis[1].target,80);
+  assert.equal(confirmed.kpis[1].approval,"pending");
+  assert.equal(confirmed.healthTargetPending,false);
+});
 function row(kind: Row["kind"], id: string, memberId: string, values: Row["values"] = {}, date = "2025-01-01"): Row {
   return { kind,id,memberId,values,date };
 }
@@ -16,7 +32,7 @@ const assessment = (member:string,instrument:Instrument,stage:string,score:numbe
   row("assessment",member+instrument+stage+date,member,{instrument,stage,score,version,valid:true},date);
 const baseline = (member:string,instrument:Instrument,score:number,version?:string) => assessment(member,instrument,"baseline",score,"2025-01-01",version);
 const followup = (member:string,instrument:Instrument,score:number,version?:string) => assessment(member,instrument,"year1",score,"2026-01-01",version);
-const method: Methodology = {...defaultMethodology,version:1,followupMinDays:330,followupMaxDays:400,outcomeApproved:true,outcomeDefinition:"Test rule",
+const method: Methodology = {...defaultMethodology,version:1,followupMinDays:330,followupMaxDays:400,outcomeApproved:true,outcomeTargetReference:"Synthetic funding approval",outcomeDefinition:"Test rule",
   thresholds:{SPPB:{improve:1,decline:1},MMSE:{improve:2,decline:2},GDS:{improve:2,decline:2}}};
 
 test("empty datasets preserve targets, project separation and unavailable results",() => {

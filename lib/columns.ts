@@ -1,4 +1,4 @@
-import { instruments, isDate, stages, tiers, tools, type ImportDataset, type Row } from "./model";
+import { canonicalCentre, centreRegistry, instruments, isDate, stages, tiers, tools, type ImportDataset, type Row } from "./model";
 
 type Field = { key: string; label: string; required?: boolean; choices?: readonly string[]; type?: "date" | "boolean" | "number" };
 const field = (key: string, label: string, required = false, options: Partial<Field> = {}): Field => ({ key, label, required, ...options });
@@ -71,6 +71,11 @@ export function normalizeRecord(dataset: ImportDataset, raw: Record<string, stri
     } else values[spec.key] = value;
   }
   const kind = dataset === "baseline" || dataset === "followup" ? "assessment" : dataset;
+  if (kind === "registry" && values.centre) {
+    const centre = canonicalCentre(String(values.centre));
+    if (centre) values.centre = centre;
+    else errors.push("Unknown centre. Select " + centreRegistry.join(" or ") + ".");
+  }
   if (dataset === "baseline") values.stage = "baseline";
   if (kind === "assessment") {
     const version = String(values.version ?? "");

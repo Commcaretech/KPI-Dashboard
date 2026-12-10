@@ -1,9 +1,16 @@
 import { z } from "zod";
-import { isDate, todaySingapore } from "./model";
+import { defaultTargets, isDate, todaySingapore } from "./model";
 
 const threshold = z.object({ improve: z.number().positive().max(30), decline: z.number().positive().max(30) });
 const optionalDays = z.number().int().min(1).max(10000).nullable();
 export const settingsSchema = z.object({
+  targets: z.object({
+    onboarding: z.number().int().positive().max(1_000_000),
+    risk: z.number().positive().max(100),
+    participation: z.number().int().positive().max(1_000_000),
+    health: z.number().positive().max(100),
+  }).default(defaultTargets),
+  outcomeTargetReference: z.string().trim().max(2000).default(""),
   effectiveDate: z.string().refine(date => isDate(date) && date <= todaySingapore(), "Use today's date or an earlier effective date."),
   onboardingApproved: z.boolean(), onboardingDefinition: z.string().trim().max(2000),
   riskApproved: z.boolean(), riskDefinition: z.string().trim().max(2000),
@@ -22,6 +29,7 @@ export const settingsSchema = z.object({
   if (value.onboardingApproved && !value.onboardingDefinition) reject("Enter the approved onboarding definition.");
   if (value.participationApproved && !value.participationDefinition) reject("Enter the approved participation definition, including whether a minimum applies.");
   if (value.riskApproved && (!value.riskDefinition || !value.latestPredictionApproved || value.inconclusive === "pending")) reject("Record the approved at-risk, prediction and inconclusive rules before approval.");
-  if (value.outcomeApproved && (!value.outcomeDefinition || value.followupMinDays === null || value.followupMaxDays === null ||
-    !value.requiredDomains.every(domain => value.thresholds[domain]))) reject("Record the outcome definition, follow-up window and required thresholds before approval.");
+  if (value.targets.health !== defaultTargets.health && !value.outcomeTargetReference) reject("Record the funding team’s confirmation before changing the health outcome target.");
+  if (value.outcomeApproved && (!value.outcomeTargetReference || !value.outcomeDefinition || value.followupMinDays === null || value.followupMaxDays === null ||
+    !value.requiredDomains.every(domain => value.thresholds[domain]))) reject("Record the funding team's target confirmation, outcome definition, follow-up window and required thresholds before approval.");
 });

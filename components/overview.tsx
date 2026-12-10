@@ -7,13 +7,13 @@ import { fmtDay, fmtInt, fmtPct, fmtScore, domains, projectInfo } from "@/lib/mo
 import type { DashboardData } from "@/lib/db";
 import { ChartPanel, Modal } from "./charts";
 
-export const isCount = (kpi: Kpi) => kpi.target === 1000;
+export const isCount = (kpi: Kpi) => kpi.id === "onboarding" || kpi.id === "participation";
 export function kpiValue(kpi: Kpi) {
   if (isCount(kpi)) return fmtInt(kpi.actual);
   const display = fmtPct(kpi.actual);
   return kpi.actual !== null && kpi.actual < kpi.target && display === fmtPct(kpi.target) ? "<" + display : display;
 }
-export function kpiTarget(kpi: Kpi) { return isCount(kpi) ? "1,000 seniors" : fmtPct(kpi.target); }
+export function kpiTarget(kpi: Kpi) { return isCount(kpi) ? fmtInt(kpi.target) + " seniors" : fmtPct(kpi.target); }
 
 function statusTone(status: Kpi["status"]) {
   return status === "Target achieved" ? "green" : status === "Below target" ? "red" : status === "Not available" ? "grey" : "amber";
@@ -44,7 +44,7 @@ export function ExecutiveMetrics({data}: {data: Analytics}) {
   const outcomes = data.outcomes;
   const cards = [
     { title: april ? "Seniors Onboarded" : "Unique Programme Participants", icon: UsersRound, value: kpiValue(data.kpis[0]),
-      foot: detail(data.kpis[0]), target: "Target 1,000", type: "Funding KPI", kpi: data.kpis[0] },
+      foot: detail(data.kpis[0]), target: "Target " + fmtInt(data.kpis[0].target), type: "Project cumulative", kpi: data.kpis[0] },
     { title: april ? "Risk Identification Validation Rate" : "Health Outcome Achievement", icon: BadgeCheck, value: kpiValue(data.kpis[1]),
       foot: detail(data.kpis[1]), target: "Target " + kpiTarget(data.kpis[1]), type: "Funding KPI", kpi: data.kpis[1] },
     { title: april ? "AI-Flagged Seniors" : "Outcome Study Cohort", icon: april ? Activity : UsersRound,
@@ -64,6 +64,7 @@ export function ExecutiveMetrics({data}: {data: Analytics}) {
     <div className="metric-value"><strong>{card.value}</strong>{card.target && <span>{card.target}</span>}</div>
     {index === 0 && <Progress value={card.kpi?.actual == null ? null : card.kpi.actual / card.kpi.target * 100} label="Onboarding or participation target achieved"/>}
     <p title={card.foot}>{card.foot}</p>
+    {card.kpi && <div className="metric-approval"><KpiStatus kpi={card.kpi}/></div>}
   </article>)}</div>;
 }
 export function OfficialPerformance({ data }: {data: Analytics}) {
@@ -72,6 +73,7 @@ export function OfficialPerformance({ data }: {data: Analytics}) {
     <SectionTitle title="Official KPI Performance" subtitle="Cumulative results across the entire project">
       <span className="section-tag"><Crosshair size={13}/> Funding targets</span>
     </SectionTitle>
+    {data.healthTargetPending && <p className="notice" role="status">Funding approval blocked. The health outcome target is shown as 60% provisionally. An earlier public review reported 80%. Record the funding team’s confirmed target and reference in Settings.</p>}
     <div className="two-col">{data.kpis.map((kpi,i) => {
       const count = isCount(kpi);
       const progress = kpi.actual === null ? null : count ? 100*kpi.actual/kpi.target : kpi.actual;
@@ -80,21 +82,30 @@ export function OfficialPerformance({ data }: {data: Analytics}) {
           <KpiStatus kpi={kpi}/><button className="icon-button info-button" onClick={() => setSelected(kpi)} aria-label={"Methodology for " + kpi.label}><Info size={16}/></button>
         </div>
         <div className="official-value"><strong>{kpi.actual === null ? "—" : count ? fmtPct(progress) : kpiValue(kpi)}</strong>
-          <span>{count ? fmtInt(kpi.numerator) + " of 1,000 seniors" : fmtInt(kpi.numerator) + " of " + fmtInt(kpi.denominator) + " eligible seniors"}</span></div>
+          <span>{count ? fmtInt(kpi.numerator) + " of " + kpiTarget(kpi) : fmtInt(kpi.numerator) + " of " + fmtInt(kpi.denominator) + " eligible seniors"}</span></div>
         <div className="progress-wrap">
           <Progress value={progress} label={count ? "Percentage of target" : kpi.label}/>
           {!count && <span className="target-mark" style={{left:kpi.target+"%"}} title={"Target "+kpiTarget(kpi)}/>}
         </div>
-        <div className="official-foot"><span>{kpi.actual === null ? "Actual not available" : detail(kpi)}</span><strong>Target {kpiTarget(kpi)}</strong></div>
+        <div className="official-foot"><span>{kpi.actual === null ? "Actual not available" : detail(kpi)}</span><strong>Target {kpiTarget(kpi)}</strong></div><p className="chart-note">Project cumulative · All dates, centres and cohorts · {kpi.version ? "Methodology v" + kpi.version + " · Effective " + fmtDay(kpi.effectiveDate) : "Default methodology"}</p>
       </article>;
     })}</div>
     {selected && <Modal title={selected.label} onClose={() => setSelected(null)}>
       <div className="methodology"><KpiStatus kpi={selected}/><dl>
-        <dt>Official target</dt><dd>{kpiTarget(selected)}</dd><dt>Formula</dt><dd>{selected.formula}</dd>
+        <dt>Target</dt><dd>{kpiTarget(selected)}</dd><dt>Formula</dt><dd>{selected.formula}</dd>
         <dt>Included records</dt><dd>{selected.included}</dd><dt>Excluded records</dt><dd>{selected.excludedRule}</dd>
-        <dt>Reporting scope</dt><dd>{selected.scope}</dd><dt>Approval</dt><dd>{selected.approval === "approved" ? "Approved" : "Awaiting approval"} · Methodology v{selected.version}</dd>
+        <dt>Reporting scope</dt><dd>{selected.scope}</dd><dt>Approval</dt><dd>{selected.approval === "approved" ? "Approved" : "Awaiting approval"} · Methodology v{selected.version}{selected.effectiveDate && " · Effective " + fmtDay(selected.effectiveDate)}</dd>
         <dt>Limitations</dt><dd>{selected.limitations}</dd></dl></div>
     </Modal>}
+  </section>;
+}
+
+export function FundingDataQuality({ data }: { data: DashboardData }) {
+  return <section className="panel staff-panel" aria-label="Funding data quality">
+    <div><h2>Funding data quality</h2><p>
+      {data.kpis.map(kpi => kpi.label + " · " + fmtInt(isCount(kpi) ? kpi.numerator : kpi.denominator) + " eligible members").join("  |  ")}
+    </p></div>
+    <p>{fmtInt(data.imports?.missing ?? null)} missing Member IDs · {fmtInt(data.imports?.invalid ?? null)} invalid scores · {fmtInt(data.quality.missingBaseline)} missing baseline · {fmtInt(data.quality.missingFollowup)} missing follow-up · {fmtInt(data.quality.unconfirmed)} unconfirmed definitions</p>
   </section>;
 }
 
@@ -196,7 +207,7 @@ export function ProjectIntro({ project }: {project: Analytics["project"]}) {
     <div className="hero-copy"><div className="hero-kicker"><span/> ACTIVE AGEING CENTRES</div>
       <h1>{info.name}</h1><p>{info.description}</p>
       <details className="project-details"><summary>About this project <ChevronDown size={13}/></summary>
-        <div><strong>{info.full}</strong><p>{info.components.join(" · ")}</p></div></details>
+        <div><strong>{info.full}</strong><p>{info.components.join(" · ")}</p>{project === "lharmoni" && <p>Health funding outcomes use MMSE and SPPB. GDS is shown as supplementary information. See Official KPI Performance for the target and approval status.</p>}</div></details>
     </div>
     <div className="hero-art" aria-hidden="true"><i/><i/><i/><i/><Activity size={152} strokeWidth={0.7}/><span/><span/><span/></div>
   </div>;

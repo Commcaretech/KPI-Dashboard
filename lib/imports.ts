@@ -4,7 +4,7 @@ import { parse } from "csv-parse/sync";
 import type postgres from "postgres";
 import { columns, naturalKey, normalizeRecord } from "./columns";
 import { sql } from "./db";
-import { todaySingapore, type ImportDataset, type Project, type Row } from "./model";
+import { canonicalCentre, todaySingapore, type ImportDataset, type Project, type Row } from "./model";
 
 const defaultMaxRows = 10_000;
 export type Sheet = { headers: string[]; rows: string[][] };
@@ -98,8 +98,9 @@ async function inspect(tx: Executor, project: Project, dataset: ImportDataset, r
       errors.push(...checkRecord(row, registry, predictions));
       const match = byId.get(row.kind + ":" + row.id) ?? byNatural.get(naturalKey(row));
       if (match && !errors.length) {
+        const oldValues = match.kind === "registry" ? { ...match.values, centre: canonicalCentre(String(match.values.centre)) ?? match.values.centre } : match.values;
         const equal = match.memberId === row.memberId && match.date === row.date &&
-          JSON.stringify(Object.entries(match.values).sort()) === JSON.stringify(Object.entries(row.values).sort());
+          JSON.stringify(Object.entries(oldValues).sort()) === JSON.stringify(Object.entries(row.values).sort());
         if (equal) { status = "duplicate"; errors.push("Identical record already exists or appears earlier in the file."); }
         else errors.push("Conflicting record. Use a manual correction to change the existing record.");
       }
@@ -127,15 +128,15 @@ export function mapSheet(sheet: Sheet, dataset: ImportDataset, mapping: Record<s
   }]);
 }
 
-async function insertRows(tx: Executor, project: Project, rows: Row[]) {
+async function insertRows(tx: Executor, project: Project, rows: Row[], importId: string | null = null) {
   for (let offset = 0; offset < rows.length; offset += 400) {
     const batch = rows.slice(offset,offset + 400);
     if (batch[0]?.kind === "registry") {
-      const payload = batch.map(row => ({ project, member_id: row.memberId, centre: String(row.values.centre) }));
-      await tx`INSERT INTO seniors ${tx(payload, "project", "member_id", "centre")}`;
+      const payload = batch.map(row => ({ project, member_id: row.memberId, centre: String(row.values.centre), import_id: importId }));
+      await tx`INSERT INTO seniors ${tx(payload, "project", "member_id", "centre", "import_id")}`;
     } else {
-      const payload = batch.map(row => ({ project, kind: row.kind, id: row.id, member_id: row.memberId, record_date: row.date, data: tx.json(row.values) }));
-      await tx`INSERT INTO project_records ${tx(payload, "project", "kind", "id", "member_id", "record_date", "data")}`;
+      const payload = batch.map(row => ({ project, kind: row.kind, id: row.id, member_id: row.memberId, record_date: row.date, data: tx.json(row.values), import_id: importId }));
+      await tx`INSERT INTO project_records ${tx(payload, "project", "kind", "id", "member_id", "record_date", "data", "import_id")}`;
     }
   }
 }
@@ -151,10 +152,10 @@ export async function runImport(project: Project, dataset: ImportDataset, raw: R
     await tx`SELECT id FROM projects WHERE id = ${project} FOR UPDATE`;
     const report = await inspect(tx, project, dataset, raw);
     if (previewToken(report) !== expected) throw new Error("The import preview changed. Preview the file again.");
-    await insertRows(tx, project, report.rows.flatMap(item => item.status === "ready" && item.row ? [item.row] : []));
     const { counts } = report;
-    await tx`INSERT INTO import_history (project,dataset,filename,actor,saved,failed,duplicates,missing_ids,invalid_scores)
-      VALUES (${project},${dataset},${filename.slice(0,180)},${actor},${counts.ready},${counts.error},${counts.duplicate},${counts.missing},${counts.badScore})`;
+    const [run] = await tx<{ id: string }[]>`INSERT INTO import_history (project,dataset,filename,actor,saved,failed,duplicates,missing_ids,invalid_scores,rollback_supported)
+      VALUES (${project},${dataset},${filename.slice(0,180)},${actor},${counts.ready},${counts.error},${counts.duplicate},${counts.missing},${counts.badScore},true) RETURNING id::text`;
+    await insertRows(tx, project, report.rows.flatMap(item => item.status === "ready" && item.row ? [item.row] : []), run.id);
     return report;
   });
 }

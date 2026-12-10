@@ -64,3 +64,22 @@ test("mobile dashboard fits the viewport", async ({page}) => {
   const viewport = await page.evaluate(() => ({width:document.documentElement.clientWidth,scroll:document.documentElement.scrollWidth}));
   expect(viewport.scroll).toBeLessThanOrEqual(viewport.width);
 });
+
+test("each presentation header matches the project data on all four pages", async ({page}) => {
+  await page.goto("/");
+  await page.route("**/api/dashboard?project=lharmoni", async route => {
+    await new Promise(resolve => setTimeout(resolve, 300));
+    await route.continue();
+  });
+  await page.getByRole("button",{name:"Present",exact:true}).click();
+  const slides = [
+    ["Project APRIL","Seniors Onboarded"], ["Project APRIL","Risk Validation Breakdown"],
+    ["Project L’Harmoni","Unique Programme Participants"], ["Project L’Harmoni","Assessment Score Comparison"],
+  ];
+  for (const [i,[project,body]] of slides.entries()) {
+    await expect(page.getByText("Page " + (i+1) + " of 4",{exact:true})).toBeVisible();
+    await expect(page.locator(".presentation-head")).toContainText(project);
+    await expect(page.locator(".presentation-body").getByRole("heading",{name:body,exact:true})).toBeVisible();
+    if (i < 3) await page.getByRole("button",{name:"Next",exact:true}).click();
+  }
+});
