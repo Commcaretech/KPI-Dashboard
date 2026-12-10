@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { uploadAttendanceExport } from "@/lib/attendance-upload";
+import { backfillAttendanceExportCentres, uploadAttendanceExport } from "@/lib/attendance-upload";
 import { deleteImportRun, deleteRecord } from "@/lib/delete-records";
 import { getDashboard, getMethods, invalidate, isDataset, scopeFrom, sql, staffToolsEnabled } from "@/lib/db";
 import { mapSheet, previewToken, readSheet, runImport, saveRecord } from "@/lib/imports";
@@ -117,7 +117,7 @@ export async function GET(req: NextRequest, context: Context) {
 
 export async function POST(req: NextRequest, context: Context) {
   const { action } = await context.params;
-  if (!["settings", "record", "delete-record", "delete-import", "columns", "preview", "import", "attendance-export-preview", "attendance-export"].includes(action)) return unknown();
+  if (!["settings", "record", "delete-record", "delete-import", "columns", "preview", "import", "attendance-export-preview", "attendance-export", "backfill-attendance-centres"].includes(action)) return unknown();
   if (!sql || !staffToolsEnabled) return denied();
   const origin = req.headers.get("origin");
   const fetchSite = req.headers.get("sec-fetch-site");
@@ -142,6 +142,12 @@ export async function POST(req: NextRequest, context: Context) {
       await deleteRecord(project, body.kind, body.id, body.revision, workspaceActor);
       invalidate(project);
       return json({ success: true });
+    }
+    if (action === "backfill-attendance-centres") {
+      if (project !== "lharmoni") return unknown();
+      const result = await backfillAttendanceExportCentres(workspaceActor);
+      invalidate(project);
+      return json(result);
     }
     if (action === "attendance-export-preview" || action === "attendance-export") {
       if (project !== "lharmoni") return unknown();
