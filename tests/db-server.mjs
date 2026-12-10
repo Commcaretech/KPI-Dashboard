@@ -16,7 +16,7 @@ try {
 
 const port = process.env.AAC_TEST_PORT || "3101";
 const child = spawn(process.execPath, ["node_modules/next/dist/bin/next","dev","--port",port,"--hostname","127.0.0.1"], {
-  env:{...process.env,DATABASE_URL:url,AAC_PRIVATE_WORKSPACE:"1",AAC_NEXT_DIST_DIR:".next-db"}, stdio:"inherit",
+  env:{...process.env,DATABASE_URL:url,AAC_NEXT_DIST_DIR:".next-db"}, stdio:"inherit",
 });
 child.on("exit",code => process.exit(code ?? 0));
 process.on("SIGINT",() => { if (child.exitCode === null) child.kill(); });

@@ -3,15 +3,18 @@ import { defaultTargets, isDate, todaySingapore } from "./model";
 
 const threshold = z.object({ improve: z.number().positive().max(30), decline: z.number().positive().max(30) });
 const optionalDays = z.number().int().min(1).max(10000).nullable();
+const targets = z.object({
+  onboarding: z.number().int().min(1).max(100000),
+  risk: z.number().min(1).max(100),
+  participation: z.number().int().min(1).max(100000),
+  health: z.number().min(1).max(100),
+});
 export const settingsSchema = z.object({
-  targets: z.object({
-    onboarding: z.number().int().positive().max(1_000_000),
-    risk: z.number().positive().max(100),
-    participation: z.number().int().positive().max(1_000_000),
-    health: z.number().positive().max(100),
-  }).default(defaultTargets),
+  targets: targets.default(defaultTargets),
   outcomeTargetReference: z.string().trim().max(2000).default(""),
   effectiveDate: z.string().refine(date => isDate(date) && date <= todaySingapore(), "Use today's date or an earlier effective date."),
+  approver: z.string().trim().max(120),
+  healthTargetConfirmed: z.boolean(),
   onboardingApproved: z.boolean(), onboardingDefinition: z.string().trim().max(2000),
   riskApproved: z.boolean(), riskDefinition: z.string().trim().max(2000),
   inconclusive: z.enum(["pending","exclude","include"]), latestPredictionApproved: z.boolean(),
@@ -30,6 +33,9 @@ export const settingsSchema = z.object({
   if (value.participationApproved && !value.participationDefinition) reject("Enter the approved participation definition, including whether a minimum applies.");
   if (value.riskApproved && (!value.riskDefinition || !value.latestPredictionApproved || value.inconclusive === "pending")) reject("Record the approved at-risk, prediction and inconclusive rules before approval.");
   if (value.targets.health !== defaultTargets.health && !value.outcomeTargetReference) reject("Record the funding team’s confirmation before changing the health outcome target.");
-  if (value.outcomeApproved && (!value.outcomeTargetReference || !value.outcomeDefinition || value.followupMinDays === null || value.followupMaxDays === null ||
-    !value.requiredDomains.every(domain => value.thresholds[domain]))) reject("Record the funding team's target confirmation, outcome definition, follow-up window and required thresholds before approval.");
+  if (value.outcomeApproved && (!value.outcomeDefinition || value.followupMinDays === null || value.followupMaxDays === null ||
+    !value.requiredDomains.every(domain => value.thresholds[domain]))) reject("Record the outcome definition, follow-up window and required thresholds before approval.");
+  const anyApproved = value.onboardingApproved || value.riskApproved || value.participationApproved || value.outcomeApproved;
+  if (anyApproved && !value.approver) reject("Record who approved the definition (name and role) before marking any definition approved.");
+  if (value.healthTargetConfirmed && !value.approver) reject("Record who confirmed the L’Harmoni health outcome target.");
 });

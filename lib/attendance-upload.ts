@@ -3,11 +3,14 @@ import { prepareAttendanceExport } from "./attendance-export";
 import { sql } from "./db";
 import { readSheet } from "./imports";
 
-export async function uploadAttendanceExport(file: File, actor: string, token: string | undefined) {
+export async function uploadAttendanceExport(file: File, actor: string, token: string | undefined, dateRange?: { from?: string; to?: string }) {
   if (!sql) throw new Error("Database unavailable.");
   const { headers, rows } = await readSheet(file, 25_000);
-  const { sourceRows, summary } = prepareAttendanceExport(headers, rows);
-  const id = createHash("sha256").update(JSON.stringify(sourceRows)).digest("hex");
+  const { sourceRows, summary } = prepareAttendanceExport(headers, rows, dateRange);
+  // The token covers the source rows AND the supplied date range, so changing
+  // the range after preview invalidates the confirm. The range is a label
+  // for the whole export — it is never turned into per-row session dates.
+  const id = createHash("sha256").update(JSON.stringify({ sourceRows, dateFrom: summary.dateFrom, dateTo: summary.dateTo })).digest("hex");
   if (token === undefined) {
     const [existing] = await sql`SELECT id FROM lharmoni_attendance_exports WHERE id = ${id}`;
     return { ...summary, token: id, sample: sourceRows.slice(0, 8), duplicate: Boolean(existing) };

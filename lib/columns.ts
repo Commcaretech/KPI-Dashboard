@@ -1,4 +1,4 @@
-import { canonicalCentre, centreRegistry, instruments, isDate, stages, tiers, tools, type ImportDataset, type Row } from "./model";
+import { instruments, isDate, mapCentre, stages, tiers, tools, type ImportDataset, type Row } from "./model";
 
 type Field = { key: string; label: string; required?: boolean; choices?: readonly string[]; type?: "date" | "boolean" | "number" };
 const field = (key: string, label: string, required = false, options: Partial<Field> = {}): Field => ({ key, label, required, ...options });
@@ -10,7 +10,7 @@ const assessment = [member, id, date, field("instrument","Assessment type",true,
   field("score","Score",true,{ type: "number" }), field("valid","Valid assessment",true,{ type: "boolean" }),
   field("assessor","Assessor reference"), field("notes","Notes")];
 export const columns: Record<ImportDataset, Field[]> = {
-  registry: [member, field("centre","Centre",true)],
+  registry: [member, field("centre","Centre",true,{ choices: ["Nanyang","Bukit Batok"] })],
   onboarding: [member, id, date, field("qualified","Qualified onboarding",true,{ type: "boolean" })],
   prediction: [member, { ...id, required: true, label: "Prediction ID" }, date, field("tier","AI risk tier",false,{ choices: [...tiers,"unclassified"] }),
     field("flagged","AI flagged at-risk",true,{ type: "boolean" }), field("domain","Risk domain"), field("model","Model version")],
@@ -43,7 +43,11 @@ export function normalizeRecord(dataset: ImportDataset, raw: Record<string, stri
   const errors: string[] = [];
   const hints = { missingId: false, badScore: false };
   for (const spec of columns[dataset]) {
-    const value = (raw[spec.key] ?? "").trim();
+    const rawValue = (raw[spec.key] ?? "").trim();
+    // Centre values are normalised at import: "Tzu Chi SEEN @ Nanyang" ->
+    // "Nanyang", "Tzu Chi SEEN @ Bukit Batok" -> "Bukit Batok". An
+    // unrecognised centre is an error, not silently accepted.
+    const value = spec.key === "centre" ? (mapCentre(rawValue) ?? rawValue) : rawValue;
     if (!value) {
       if (spec.required) errors.push(spec.label + " is required.");
       if (spec.key === "memberId") hints.missingId = true;
@@ -72,9 +76,9 @@ export function normalizeRecord(dataset: ImportDataset, raw: Record<string, stri
   }
   const kind = dataset === "baseline" || dataset === "followup" ? "assessment" : dataset;
   if (kind === "registry" && values.centre) {
-    const centre = canonicalCentre(String(values.centre));
+    const centre = mapCentre(String(values.centre));
     if (centre) values.centre = centre;
-    else errors.push("Unknown centre. Select " + centreRegistry.join(" or ") + ".");
+    else errors.push("Unknown centre. Select Nanyang or Bukit Batok.");
   }
   if (dataset === "baseline") values.stage = "baseline";
   if (kind === "assessment") {

@@ -6,7 +6,13 @@ import { defaultMethodology, isDate, todaySingapore, type Dataset, type Methodol
 
 const url = process.env.DATABASE_URL;
 export const sql = url ? postgres(url, { max: 5, prepare: false, idle_timeout: 20, connect_timeout: 10 }) : null;
-export const privateWorkspaceEnabled = Boolean(url) && process.env.AAC_PRIVATE_WORKSPACE === "1";
+/** WARNING — single-page dashboard, per Bond 10 Dec 2026: there is no
+ *  public/private split and no login. Staff tools are available to anyone
+ *  who can open the URL whenever a database is configured. The old
+ *  AAC_PRIVATE_WORKSPACE=1 gate (privateWorkspaceEnabled) was removed on
+ *  purpose; do not re-add it silently, and do not treat this deployment as
+ *  access-controlled unless hosting/network controls are added separately. */
+export const staffToolsEnabled = Boolean(url);
 
 export function scopeFrom(params: URLSearchParams): Scope {
   const scope: Scope = {};
@@ -23,7 +29,10 @@ export async function getMethods(project: Project): Promise<Methodology> {
   const [row] = await sql<{ settings: Methodology; version: number; effective_date: string }[]>`
     SELECT settings, version, effective_date::text FROM kpi_settings WHERE project = ${project}
       AND effective_date <= ${todaySingapore()} ORDER BY effective_date DESC, version DESC LIMIT 1`;
-  return row ? { ...defaultMethodology, ...row.settings, version: row.version, effectiveDate: row.effective_date } : defaultMethodology;
+  if (!row) return defaultMethodology;
+  // Settings saved before targets were versioned have no targets object; keep the defaults for those.
+  return { ...defaultMethodology, ...row.settings, targets: { ...defaultMethodology.targets, ...(row.settings.targets ?? {}) },
+    version: row.version, effectiveDate: row.effective_date };
 }
 
 async function buildDashboard(project: Project, scope: Scope, date: string) {

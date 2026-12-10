@@ -216,12 +216,13 @@ export function Workspace({initial,canManage,preview}: {initial:DashboardData;ca
           <ExecutiveMetrics data={data}/>
           {project === "lharmoni" && (data.attendanceExport || canManage) && <section className="panel staff-panel">
             <div className="panel-heading">
-              <div><h2>Attendance export</h2><p>{data.attendanceExport ? "Latest workbook · Imported " + fmtDay(data.attendanceExport.importedAt) : "Import the Member Attendances workbook to view its totals."}</p></div>
+              <div><h2>Attendance export</h2><p>{data.attendanceExport ? "Latest workbook · Imported " + fmtDay(data.attendanceExport.importedAt) + (data.attendanceExport.dateFrom && data.attendanceExport.dateTo ? " · Covers " + fmtDay(data.attendanceExport.dateFrom) + " – " + fmtDay(data.attendanceExport.dateTo) : " · Date range not recorded") : "Import the Member Attendances workbook to view its totals."}</p></div>
               {canManage && <button className="button" onClick={() => openTool("data")}><Database size={15}/> Import attendance data</button>}
             </div>
             {data.attendanceExport && <>
               <p>{fmtInt(data.attendanceExport.rows)} source rows · {fmtInt(data.attendanceExport.members)} unique attendees · {fmtInt(data.attendanceExport.metAap)} marked as meeting the AAP KPI</p>
-              <p>Workbook totals cover the full export. The AAP flag is shown as supplied. The programme participation funding KPI uses qualifying, dated attendance.</p>
+              {data.attendanceExport.centres?.length ? <p>{data.attendanceExport.centres.map(c => `${c.centre}: ${fmtInt(c.entries)} entries · ${fmtInt(c.members)} attendees`).join(" · ")}</p> : null}
+              <p>Attendance totals only. Workbook totals cover the full export and the AAP flag is shown as supplied. The programme participation funding KPI uses qualifying, dated participation records — this export has no per-row dates, so its date range is a label for the whole file, not session dates.</p>
             </>}
           </section>}
           <FundingDataQuality data={data}/><OfficialPerformance data={data}/><PrimaryAnalysis data={data}/><Insights data={data}/><Additional data={data}/>
