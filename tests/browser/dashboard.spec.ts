@@ -9,6 +9,14 @@ test("the default workspace opens directly and keeps staff endpoints disabled", 
   await expect(page.locator('input[type="password"]')).toHaveCount(0);
   await page.getByRole("button",{name:"Workspace"}).click();
   await expect(page.getByRole("button",{name:"Data Management"})).toHaveCount(0);
+  await page.getByRole("button",{name:"Dismiss workspace menu"}).click();
+  await page.getByRole("button",{name:"Import data",exact:true}).click();
+  await expect(page.getByRole("region",{name:"Data Management"})).toContainText("Imports are disabled on this deployment.");
+  await expect(page.getByRole("heading",{name:"Project APRIL",exact:true})).toBeVisible();
+  await expect(page.getByRole("heading",{name:"Official KPI Performance"})).toBeAttached();
+  await expect(page.locator('input[type="file"]')).toHaveCount(0);
+  await page.getByRole("button",{name:"Close project tools"}).click();
+  await expect(page.getByRole("region",{name:"Data Management"})).toHaveCount(0);
   expect((await page.request.get("/api/dashboard?project=lharmoni")).status()).toBe(200);
   for (const action of ["records","record-export","history","settings"]) {
     expect((await page.request.get("/api/" + action + "?project=april")).status()).toBe(403);
@@ -61,6 +69,7 @@ test("mobile dashboard fits the viewport", async ({page}) => {
   await page.setViewportSize({width:390,height:844});
   await page.goto("/");
   await expect(page.getByRole("heading",{name:"Project APRIL",exact:true})).toBeVisible();
+  await expect(page.getByRole("button",{name:"Import data",exact:true})).toBeVisible();
   const viewport = await page.evaluate(() => ({width:document.documentElement.clientWidth,scroll:document.documentElement.scrollWidth}));
   expect(viewport.scroll).toBeLessThanOrEqual(viewport.width);
 });

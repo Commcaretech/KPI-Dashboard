@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { Activity, ArrowDownToLine, CalendarDays, ChevronDown, ChevronLeft, ChevronRight, CircleHelp, ClipboardList, Database, FileSpreadsheet, HeartPulse, History, Maximize, Moon, Printer, RotateCcw, Settings2, SlidersHorizontal, Sun, X } from "lucide-react";
+import { Activity, ArrowDownToLine, CalendarDays, ChevronDown, ChevronLeft, ChevronRight, CircleHelp, ClipboardList, Database, FileSpreadsheet, HeartPulse, History, Maximize, Moon, Printer, RotateCcw, Settings2, SlidersHorizontal, Sun, Upload, X } from "lucide-react";
 import type { DashboardData } from "@/lib/db";
 import { emptyScope, fmtDay, fmtInt, projectInfo, projects, reportingLabel, type Project, type Scope } from "@/lib/model";
 import { Additional, DeepDive, ExecutiveMetrics, FundingDataQuality, Insights, OfficialPerformance, PrimaryAnalysis, ProjectIntro } from "./overview";
@@ -10,7 +10,8 @@ import { Modal } from "./charts";
 import { DataManagement, Records, Settings } from "./staff";
 import { api } from "@/lib/client-api";
 
-type View = "dashboard" | "data" | "records" | "settings";
+const toolLabels = { data: "Data Management", records: "Assessment Records", settings: "Methodology Settings" };
+type ProjectTool = keyof typeof toolLabels;
 const params = (scope: Scope) => new URLSearchParams(Object.entries(scope).filter(([,value]) => !!value).sort(([a],[b]) => a.localeCompare(b)));
 const getKey = (project: Project,scope: Scope) => project + params(scope).toString();
 const slides = [
@@ -22,7 +23,7 @@ const validScopes = (scope: Scope) => !scope.from || !scope.to || scope.from <= 
 export function Workspace({initial,canManage,preview}: {initial:DashboardData;canManage:boolean;preview:boolean}) {
   const [project,setProject] = useState(initial.project);
   const [scope,setScope] = useState<Scope>(emptyScope);
-  const [view,setView] = useState<View>("dashboard");
+  const [tool,setTool] = useState<ProjectTool | null>(null);
   const [data,setData] = useState(initial);
   const [busy,setBusy] = useState(false);
   const [failure,setFailure] = useState("");
@@ -35,6 +36,8 @@ export function Workspace({initial,canManage,preview}: {initial:DashboardData;ca
   const [exportError,setExportError] = useState("");
   const [printData,setPrintData] = useState<DashboardData[]|null>(null);
   const [menu,setMenu] = useState(false);
+  const toolPanel = useRef<HTMLElement>(null);
+  const importButton = useRef<HTMLButtonElement>(null);
   const cache = useRef(new Map([[getKey(initial.project,{}),initial]]));
   const current = slide === null ? project : slides[slide].project;
   const activeScope = current === project ? scope : emptyScope;
@@ -43,6 +46,9 @@ export function Workspace({initial,canManage,preview}: {initial:DashboardData;ca
     if (localStorage.getItem("aac-theme") === "dark") queueMicrotask(() => setDark(true));
   },[]);
   useEffect(() => { document.documentElement.dataset.theme = dark ? "dark" : "light"; },[dark]);
+  useEffect(() => {
+    if (tool) toolPanel.current?.focus();
+  },[tool]);
   useEffect(() => {
     const abort = new AbortController();
     const key = getKey(current,activeScope);
@@ -67,7 +73,16 @@ export function Workspace({initial,canManage,preview}: {initial:DashboardData;ca
   },[current,activeScope,revision]);
   function changeProject(next: Project) {
     if (next === project) return;
-    setProject(next);setScope(emptyScope);setMenu(false);
+    setProject(next);setScope(emptyScope);setMenu(false);setTool(null);
+  }
+  function openTool(next: ProjectTool) {
+    setMenu(false);
+    if (tool === next) toolPanel.current?.focus();
+    else setTool(next);
+  }
+  function closeTool() {
+    setTool(null);
+    importButton.current?.focus();
   }
   function changeScope(key: keyof Scope, value: string) { setScope(previous => ({ ...previous, [key]: value })); }
   function invalidateData() { cache.current.clear();refresh(value => value + 1); }
@@ -150,62 +165,67 @@ export function Workspace({initial,canManage,preview}: {initial:DashboardData;ca
           <strong>AAC Project Outcomes Dashboard</strong><small>Buddhist Compassion Relief Tzu Chi Foundation (Singapore)</small>
         </span></Link>
         <div className="header-actions">{themeButton}<button className="button header-text" onClick={present}><Maximize size={15}/> <span>Present</span></button>
-          <button className="button primary header-text" onClick={() => setExportOpen(true)}><ArrowDownToLine size={16}/> <span>Export report</span></button></div>
+          <button className="button header-text" onClick={() => setExportOpen(true)}><ArrowDownToLine size={16}/> <span>Export report</span></button>
+          <button ref={importButton} className="button primary header-import" aria-expanded={tool === "data"}
+            aria-controls={tool === "data" ? "project-tools" : undefined} onClick={() => openTool("data")}><Upload size={15}/> Import data</button></div>
       </div></header>
       <nav className="nav-bar" aria-label="Project and workspace navigation"><div className="shell nav-inner">
-        <div className="project-tabs">{projects.map(item => <button key={item} aria-current={item === project && view === "dashboard" ? "page" : undefined}
-          data-current={item === project} className={"project-tab tab-" + item} onClick={() => {changeProject(item);setView("dashboard");setMenu(false);}}>
+        <div className="project-tabs">{projects.map(item => <button key={item} aria-current={item === project ? "page" : undefined}
+          data-current={item === project} className={"project-tab tab-" + item} onClick={() => {changeProject(item);setTool(null);setMenu(false);}}>
           {item === "april" ? <Activity size={16}/> : <HeartPulse size={16}/>} {projectInfo[item].name}
         </button>)}</div>
         <div className="nav-menu">
           <button className="button menu-button" aria-expanded={menu} onClick={() => setMenu(!menu)}><SlidersHorizontal size={15}/> <span>Workspace</span><ChevronDown size={13}/></button>
           {menu && <><button className="dismiss-menu" aria-label="Dismiss workspace menu" onClick={() => setMenu(false)}/><div className="menu-panel">
-            {canManage && <><button onClick={() => {setView("data");setMenu(false);}}><Database size={16}/> Data Management</button>
-              <button onClick={() => {setView("records");setMenu(false);}}><ClipboardList size={16}/> Assessment Records</button></>}
-            {canManage && <button onClick={() => {setView("settings");setMenu(false);}}><Settings2 size={16}/> Settings</button>}
+            {canManage && <><button onClick={() => openTool("data")}><Database size={16}/> Data Management</button>
+              <button onClick={() => openTool("records")}><ClipboardList size={16}/> Assessment Records</button>
+              <button onClick={() => openTool("settings")}><Settings2 size={16}/> Settings</button></>}
             <button onClick={present}><Maximize size={16}/> Presentation Mode</button>
           </div></>}
         </div>
       </div></nav>
       <main className="shell main-content">
-        {view === "dashboard" ? <>
-          <ProjectIntro project={project}/>
-          <div className="filter-bar">
-            <div className="filter-wrap">
-              <div className="filter-caption"><CalendarDays size={16}/><span>Reporting period</span></div>
-              <div className="date-range"><input aria-label="Reporting period start" type="date" value={scope.from ?? ""} onChange={event => changeScope("from",event.target.value)}/>
-                <span>to</span><input aria-label="Reporting period end" type="date" value={scope.to ?? ""} onChange={event => changeScope("to",event.target.value)}/></div>
-              <select aria-label="Centre" value={scope.centre ?? ""} onChange={event => changeScope("centre",event.target.value)}>
-                <option value="">All centres</option>{(data.project === project ? data.filters.centres : []).map(value => <option key={value}>{value}</option>)}
-              </select>
-              <select aria-label="Project cohort" value={scope.cohort ?? ""} onChange={event => changeScope("cohort",event.target.value)}>
-                <option value="">All cohorts</option>{(data.project === project ? data.filters.cohorts : []).map(value => <option key={value}>{value}</option>)}
-              </select>
-              <button className="text-button reset" onClick={() => setScope(emptyScope)}><RotateCcw size={13}/> Reset</button>
-            </div>
-            <div className="filter-meta"><span><CalendarDays size={14}/> {reportingLabel(scope)}</span><span><History size={14}/> {data.project === project && data.lastUpdate ? "Updated " + fmtDay(data.lastUpdate) : "No imports yet"}</span></div>
+        <ProjectIntro project={project}/>
+        {tool && <section className="project-tools" id="project-tools" aria-labelledby="project-tools-title" ref={toolPanel} tabIndex={-1}>
+          <div className="panel-heading">
+            <h2 id="project-tools-title">{toolLabels[tool]}</h2>
+            <button type="button" className="button" onClick={closeTool}><X size={15}/> Close project tools</button>
           </div>
-          {ready ? <div className="dashboard-content" key={project}>
-            <ExecutiveMetrics data={data}/>
-            {project === "lharmoni" && (data.attendanceExport || canManage) && <section className="panel staff-panel">
-              <div className="panel-heading">
-                <div><h2>Attendance export</h2><p>{data.attendanceExport ? "Latest workbook · Imported " + fmtDay(data.attendanceExport.importedAt) : "Import the Member Attendances workbook to view its totals."}</p></div>
-                {canManage && <button className="button" onClick={() => setView("data")}><Database size={15}/> Import attendance data</button>}
-              </div>
-              {data.attendanceExport && <>
-                <p>{fmtInt(data.attendanceExport.rows)} source rows · {fmtInt(data.attendanceExport.members)} unique attendees · {fmtInt(data.attendanceExport.metAap)} marked as meeting the AAP KPI</p>
-                <p>Workbook totals cover the full export. The AAP flag is shown as supplied. The programme participation funding KPI uses qualifying, dated attendance.</p>
-              </>}
-            </section>}
-            <FundingDataQuality data={data}/><OfficialPerformance data={data}/><PrimaryAnalysis data={data}/><Insights data={data}/><Additional data={data}/>
-          </div> : unavailable}
-        </> : <div className="staff-page" key={project + view}>
-          <div className="staff-page-head"><span className="eyebrow">{projectInfo[project].name}</span>
-            <h1>{view === "data" ? "Data Management" : view === "records" ? "Assessment Records" : "Methodology Settings"}</h1></div>
-          {view === "data" && <DataManagement project={project} changed={invalidateData}/>}
-          {view === "records" && <Records project={project} scope={scope} changed={invalidateData}/>}
-          {view === "settings" && <Settings project={project} changed={invalidateData}/>}
-        </div>}
+          {canManage ? <div key={project + tool}>
+            {tool === "data" && <DataManagement project={project} changed={invalidateData}/>}
+            {tool === "records" && <Records project={project} scope={scope} changed={invalidateData}/>}
+            {tool === "settings" && <Settings project={project} changed={invalidateData}/>}
+          </div> : <div className="panel staff-panel"><p>Imports are disabled on this deployment.</p></div>}
+        </section>}
+        <div className="filter-bar">
+          <div className="filter-wrap">
+            <div className="filter-caption"><CalendarDays size={16}/><span>Reporting period</span></div>
+            <div className="date-range"><input aria-label="Reporting period start" type="date" value={scope.from ?? ""} onChange={event => changeScope("from",event.target.value)}/>
+              <span>to</span><input aria-label="Reporting period end" type="date" value={scope.to ?? ""} onChange={event => changeScope("to",event.target.value)}/></div>
+            <select aria-label="Centre" value={scope.centre ?? ""} onChange={event => changeScope("centre",event.target.value)}>
+              <option value="">All centres</option>{(data.project === project ? data.filters.centres : []).map(value => <option key={value}>{value}</option>)}
+            </select>
+            <select aria-label="Project cohort" value={scope.cohort ?? ""} onChange={event => changeScope("cohort",event.target.value)}>
+              <option value="">All cohorts</option>{(data.project === project ? data.filters.cohorts : []).map(value => <option key={value}>{value}</option>)}
+            </select>
+            <button className="text-button reset" onClick={() => setScope(emptyScope)}><RotateCcw size={13}/> Reset</button>
+          </div>
+          <div className="filter-meta"><span><CalendarDays size={14}/> {reportingLabel(scope)}</span><span><History size={14}/> {data.project === project && data.lastUpdate ? "Updated " + fmtDay(data.lastUpdate) : "No imports yet"}</span></div>
+        </div>
+        {ready ? <div className="dashboard-content" key={project}>
+          <ExecutiveMetrics data={data}/>
+          {project === "lharmoni" && (data.attendanceExport || canManage) && <section className="panel staff-panel">
+            <div className="panel-heading">
+              <div><h2>Attendance export</h2><p>{data.attendanceExport ? "Latest workbook · Imported " + fmtDay(data.attendanceExport.importedAt) : "Import the Member Attendances workbook to view its totals."}</p></div>
+              {canManage && <button className="button" onClick={() => openTool("data")}><Database size={15}/> Import attendance data</button>}
+            </div>
+            {data.attendanceExport && <>
+              <p>{fmtInt(data.attendanceExport.rows)} source rows · {fmtInt(data.attendanceExport.members)} unique attendees · {fmtInt(data.attendanceExport.metAap)} marked as meeting the AAP KPI</p>
+              <p>Workbook totals cover the full export. The AAP flag is shown as supplied. The programme participation funding KPI uses qualifying, dated attendance.</p>
+            </>}
+          </section>}
+          <FundingDataQuality data={data}/><OfficialPerformance data={data}/><PrimaryAnalysis data={data}/><Insights data={data}/><Additional data={data}/>
+        </div> : unavailable}
         <footer className="footer"><span><Activity size={14}/> AAC Project Outcomes Dashboard</span><span>{preview && <><CircleHelp size={14}/> Preview · Empty data</>}</span></footer>
       </main>
     </>}

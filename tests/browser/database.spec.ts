@@ -11,7 +11,11 @@ test.setTimeout(120_000);
 test("L’Harmoni imports the nine-column attendance format without dates", async ({page}) => {
   await page.goto("/");
   await page.getByRole("button",{name:"Project L’Harmoni",exact:true}).click();
-  await page.getByRole("button",{name:"Import attendance data"}).click();
+  await page.getByRole("button",{name:"Import data",exact:true}).click();
+  const tools = page.getByRole("region",{name:"Data Management"});
+  await expect(tools.getByRole("heading",{name:"Import L’Harmoni attendance export",exact:true})).toBeVisible();
+  await expect(page.getByRole("heading",{name:"Project L’Harmoni",exact:true})).toBeAttached();
+  await expect(page.getByRole("heading",{name:"Official KPI Performance"})).toBeAttached();
   const rows = Array.from({length:26}, () => ["Test activity","Attended","SYN-001","Yes","F",8,66,"Yes","Test centre"]);
   const workbook = await writeWorkbook([[...attendanceExportColumns],...rows]).toBuffer();
   await page.getByLabel("Attendance export",{exact:true}).setInputFiles({
@@ -73,6 +77,8 @@ test("the private workspace supports staff operations without signing in", async
   await page.getByRole("button",{name:"Exit",exact:true}).click();
   await page.getByRole("button",{name:"Workspace"}).click();
   await page.getByRole("button",{name:"Assessment Records"}).click();
+  await expect(page.getByRole("region",{name:"Assessment Records"})).toBeVisible();
+  await expect(page.getByRole("heading",{name:"Project APRIL",exact:true})).toBeAttached();
   await page.getByRole("combobox",{name:"Dataset",exact:true}).selectOption("onboarding");
   await page.getByRole("button",{name:"Edit",exact:true}).click();
   await page.getByRole("combobox",{name:/Qualified onboarding/}).selectOption("false");
@@ -85,6 +91,8 @@ test("the private workspace supports staff operations without signing in", async
   await expect(page.getByText("0 of 1,000 seniors",{exact:true})).toBeVisible();
   await page.getByRole("button",{name:"Workspace"}).click();
   await page.getByRole("button",{name:"Settings",exact:true}).click();
+  await expect(page.getByRole("region",{name:"Methodology Settings"})).toBeVisible();
+  await expect(page.getByRole("heading",{name:"Official KPI Performance"})).toBeAttached();
   await page.getByLabel("Qualifying onboarding definition").fill("Synthetic verification only");
   await page.getByLabel("Onboarding definition approved").check();
   await page.getByRole("button",{name:"Save methodology version"}).click();
