@@ -6,7 +6,7 @@ import { api, requestJson, saveFile } from "@/lib/client-api";
 import { attendanceExportColumns, type AttendanceExportSummary } from "@/lib/attendance-export";
 import { columnGuess, columns } from "@/lib/columns";
 import type { ImportResult } from "@/lib/imports";
-import { centreRegistry, datasetNames, defaultMethodology, fmtDay, fmtInt, instruments, projectDatasets, todaySingapore, type Dataset, type ImportDataset, type Methodology, type Project, type Row, type Scope } from "@/lib/model";
+import { centres, datasetNames, defaultMethodology, fmtDay, fmtInt, instruments, projectDatasets, todaySingapore, type Dataset, type ImportDataset, type Methodology, type Project, type Row, type Scope } from "@/lib/model";
 import { Modal } from "./charts";
 
 type HistoryItem = {id:string;filename:string;dataset:ImportDataset | "attendance-export";imported_at:string;saved:number;failed:number;duplicates:number;rollback_supported:boolean;deleted_at:string | null};
@@ -41,7 +41,7 @@ export function DataManagement({ project, changed }: {project:Project;changed:()
 }
 
 type AttendancePreview = AttendanceExportSummary & { token: string; sample: string[][]; duplicate: boolean };
-type AttendancePage = { filename: string; importedAt: string; total: number; rows: string[][] };
+type AttendancePage = { filename: string; importedAt: string; total: number; rows: string[][]; dateFrom?: string | null; dateTo?: string | null };
 
 function AttendanceTable({ rows }: { rows: string[][] }) {
   return <div className="table-wrap"><table><thead><tr>{attendanceExportColumns.map(column => <th key={column}>{column}</th>)}</tr></thead>
@@ -51,6 +51,8 @@ function AttendanceTable({ rows }: { rows: string[][] }) {
 
 function AttendanceExportImport({ changed, revision }: { changed: () => void; revision: number }) {
   const [file,setFile] = useState<File | null>(null);
+  const [dateFrom,setDateFrom] = useState("");
+  const [dateTo,setDateTo] = useState("");
   const [preview,setPreview] = useState<AttendancePreview | null>(null);
   const [busy,setBusy] = useState(false);
   const [status,setStatus] = useState("");
@@ -59,9 +61,12 @@ function AttendanceExportImport({ changed, revision }: { changed: () => void; re
   const saved = useResource<AttendancePage | null>("lharmoni","attendance-export",null,"page=" + page,revision);
   async function upload(confirm: boolean) {
     if (!file) return;
+    if (!dateFrom || !dateTo) { setError("Supply the period this workbook covers — the file has no dates. Enter a start and end date for the whole export."); return; }
     setBusy(true); setError(""); setStatus("");
     const body = new FormData();
     body.set("file",file);
+    body.set("dateFrom",dateFrom);
+    body.set("dateTo",dateTo);
     try {
       if (confirm && preview) {
         body.set("token",preview.token);
@@ -76,16 +81,22 @@ function AttendanceExportImport({ changed, revision }: { changed: () => void; re
   return <section className="panel staff-panel attendance-import">
     <div className="panel-title"><span className="section-icon"><Upload size={17}/></span><div>
       <h2>Import L’Harmoni attendance export</h2>
-      <p>Upload the Member Attendances workbook. All nine columns are retained, including the AAP count, AAP KPI flag and AAC centre.</p>
+      <p>Upload the Member Attendances workbook. All nine columns are retained, including the AAP count, AAP KPI flag and AAC centre. Attendance totals only — the programme participation funding KPI uses qualifying, dated participation records, not this export.</p>
     </div></div>
+    <div className="form-grid two">
+      <label>Export covers — start date<input type="date" value={dateFrom} onChange={event => {setDateFrom(event.target.value);setPreview(null);}} required/></label>
+      <label>Export covers — end date<input type="date" value={dateTo} onChange={event => {setDateTo(event.target.value);setPreview(null);}} required/></label>
+    </div>
+    <p>The workbook has no dates, so supply the period it covers once, for the whole file. The range is shown on the dashboard as a label for the export — it is never used as per-row session dates.</p>
     <div className="button-row">
       <label>Attendance export<input type="file" accept=".xlsx,.csv" disabled={busy} onChange={event => {
         setFile(event.target.files?.[0] ?? null); setPreview(null); setStatus(""); setError("");
       }}/></label>
-      <button className="button" disabled={!file || busy} onClick={() => void upload(false)}>Preview attendance export</button>
+      <button className="button" disabled={!file || busy || !dateFrom || !dateTo} onClick={() => void upload(false)}>Preview attendance export</button>
     </div>
     {preview && <>
-      <p>{fmtInt(preview.rows)} rows · {fmtInt(preview.members)} unique attendees · {fmtInt(preview.metAap)} marked as meeting the AAP KPI</p>
+      <p>{fmtInt(preview.rows)} rows · {fmtInt(preview.members)} unique attendees · {fmtInt(preview.metAap)} marked as meeting the AAP KPI{preview.dateFrom && preview.dateTo ? ` · Covers ${fmtDay(preview.dateFrom)} – ${fmtDay(preview.dateTo)}` : ""}</p>
+      {preview.centres?.length ? <p>{preview.centres.map(c => `${c.centre}: ${fmtInt(c.entries)} entries · ${fmtInt(c.members)} attendees`).join(" · ")}</p> : null}
       {(preview.conflictingAap > 0 || preview.missingMemberIds > 0) && <p>{fmtInt(preview.conflictingAap)} members with conflicting AAP flags · {fmtInt(preview.missingMemberIds)} rows missing Member ID</p>}
       <AttendanceTable rows={preview.sample}/>
       {preview.duplicate ? <p>This attendance export has already been imported.</p> :
@@ -95,7 +106,7 @@ function AttendanceExportImport({ changed, revision }: { changed: () => void; re
     {(error || saved.error) && <p className="error" role="alert">{error || saved.error}</p>}
     {saved.data && <details className="detail-section"><summary>View imported attendance rows</summary>
       <div className="detail-content">
-        <p>{saved.data.filename} · Imported {fmtDay(saved.data.importedAt)} · {fmtInt(saved.data.total)} rows</p>
+        <p>{saved.data.filename} · Imported {fmtDay(saved.data.importedAt)} · {fmtInt(saved.data.total)} rows{saved.data.dateFrom && saved.data.dateTo ? ` · Covers ${fmtDay(saved.data.dateFrom)} – ${fmtDay(saved.data.dateTo)}` : ""}</p>
         <AttendanceTable rows={saved.data.rows}/>
         <div className="button-row">
           <button className="button" onClick={() => setPage(page - 1)} disabled={page === 0 || saved.loading}>Previous 25</button>
@@ -119,7 +130,6 @@ function ProjectDataManagement({ project, changed, attendanceRevision }: {projec
   const { data:history, error:historyError } = useResource<HistoryItem[]>(project,"history",[],"",revision + attendanceRevision);
   const [deleteRun,setDeleteRun] = useState<HistoryItem | null>(null);
   const fields = columns[dataset];
-
   function reset() {setHeaders([]);setMapping({});setPreview(null);setConfirmed(false);setError("");}
   async function upload(action: "columns" | "preview" | "import") {
     if (!file) return;
@@ -240,7 +250,7 @@ export function Records({ project, scope, changed }: {project:Project;scope:Scop
     } catch (error) {setDownloadError(message(error));}
   }
   return <section className="panel staff-panel">
-    <div className="panel-heading"><div><h2>Project records</h2><p>Access and export are limited to authorised staff.</p></div>
+    <div className="panel-heading"><div><h2>Project records</h2><p>Add, edit, delete and export records. Anyone who can open this page can do all of these — there is no login.</p></div>
       <button className="button primary" onClick={() => setEdit("new")}><Plus size={16}/> Add record</button></div>
     <form className="records-filter" onSubmit={event => {event.preventDefault();setSearch(member.trim());setPage(0);}}>
       <label>Dataset<select value={kind} onChange={event => {setKind(event.target.value as Dataset);setPage(0);}}>
@@ -297,11 +307,15 @@ function RecordEditor({project,kind,prior,onClose,saved}: {project:Project;kind:
     } catch (error) {setError(message(error));} finally {setBusy(false);}
   }
   return <Modal title={prior ? "Correct record" : "Add record"} onClose={() => {if (!busy) onClose();}}>
-    <form className="form-grid" onSubmit={submit}><p>{datasetNames[kind]}</p><div className="form-grid two">
+    <form className="form-grid" onSubmit={submit}><p>{datasetNames[kind]}</p>
+      {kind === "validation" && <p>Prediction ID must belong to this Member ID and project. A staff assessment cannot precede the AI prediction. Original AI predictions are never edited here — add a new dated prediction to correct one.</p>}
+      {kind === "assessment" && <p>Assessment versions: MMSE-30, SPPB-12, GDS-15, GDS-30. Scores must be whole numbers within the version range. GDS is supplementary — it never counts towards the funding KPI.</p>}
+      {kind === "registry" && <p>Register the Member ID before adding any linked records for that senior. Member ID is fixed once saved.</p>}
+      <div className="form-grid two">
       {fields.map(field => {
         const change = (value:string) => setValues({...values,[field.key]:value});
         return <label key={field.key}>{field.label}{field.required ? " *" : ""}
-          {field.key === "centre" ? <select required value={values[field.key]} onChange={event => change(event.target.value)}><option value="">Select centre</option>{centreRegistry.map(centre => <option key={centre}>{centre}</option>)}</select> : field.choices || field.type === "boolean" ? <select required={field.required} value={values[field.key]} onChange={event => change(event.target.value)}>
+          {field.key === "centre" ? <select required value={values[field.key]} onChange={event => change(event.target.value)}><option value="">Select centre</option>{centres.map(centre => <option key={centre}>{centre}</option>)}</select> : field.choices || field.type === "boolean" ? <select required={field.required} value={values[field.key]} onChange={event => change(event.target.value)}>
             <option value="">Select</option>{(field.choices ?? ["true","false"]).map(choice => <option key={choice} value={choice}>{choice === "true" ? "Yes" : choice === "false" ? "No" : choice}</option>)}
           </select> : <input required={field.required} value={values[field.key]} readOnly={!!prior && (field.key === "memberId" || field.key === "id")}
             type={field.type === "date" ? "date" : field.type === "number" ? "number" : "text"} onChange={event => change(event.target.value)}/>}
@@ -325,10 +339,10 @@ function SettingsForm({project,initial,changed}: {project:Project;initial:Method
   const [saved,setSaved] = useState("");
   const [busy,setBusy] = useState(false);
   const set = <K extends keyof Methodology>(key:K,value:Methodology[K]) => {setDraft(old => ({...old,[key]:value}));setSaved("");};
-  const check = (key:"onboardingApproved"|"riskApproved"|"latestPredictionApproved"|"participationApproved"|"outcomeApproved"|"requireAll"|"declineDisqualifies", label:string) =>
+  const check = (key:"onboardingApproved"|"riskApproved"|"latestPredictionApproved"|"participationApproved"|"outcomeApproved"|"requireAll"|"declineDisqualifies"|"healthTargetConfirmed", label:string) =>
     <label className="checkbox"><input type="checkbox" checked={draft[key]} onChange={event => set(key,event.target.checked)}/>{label}</label>;
   const text = (key:"onboardingDefinition"|"riskDefinition"|"participationDefinition"|"outcomeDefinition"|"outcomeTargetReference", label:string) =>
-    <label>{label}<textarea value={draft[key]} maxLength={2000} onChange={event => set(key,event.target.value)}/></label>;
+      <label>{label}<textarea value={draft[key]} maxLength={2000} onChange={event => set(key,event.target.value)}/></label>;
   const number = (key:"minSessions"|"riskDueDays"|"followupMinDays"|"followupMaxDays",label:string) =>
     <label>{label}<input type="number" min={1} value={draft[key] ?? ""} onChange={event => set(key,event.target.value ? Number(event.target.value) : null)}/></label>;
   const target = (key: keyof Methodology["targets"], label: string) => <label>{label}<input type="number" required min={key === "risk" || key === "health" ? 0.01 : 1} max={key === "risk" || key === "health" ? 100 : 1_000_000} step={key === "risk" || key === "health" ? 0.01 : 1} value={draft.targets[key] || ""} onChange={event => {
@@ -347,6 +361,16 @@ function SettingsForm({project,initial,changed}: {project:Project;initial:Method
   return <form className="panel staff-panel form-grid" onSubmit={save}>
     <div><h2>Operational definitions</h2><p>Current version {draft.version}. Mark a rule approved only after the organisation confirms the methodology.</p></div>
     <label>Effective date<input type="date" value={draft.effectiveDate} max={todaySingapore()} required onChange={event => set("effectiveDate",event.target.value)}/></label>
+    <label>Approved by (name and role)<input value={draft.approver} maxLength={120} onChange={event => set("approver",event.target.value)} placeholder="e.g. Funding team lead"/></label>
+    <fieldset><legend>Funding targets</legend>
+      <p>Targets are versioned with the methodology. Imported data still populates the dashboard while a definition is pending, but the KPI is labelled provisional and is never funding-ready.</p>
+      <div className="form-grid two">
+        {project === "april" ? <>{target("onboarding","Senior onboarding target (seniors)")}{target("risk","Risk validation target (%)")}</> :
+          <>{target("participation","Programme participation target (seniors)")}{target("health","Health outcome target (%)")}</>}
+      </div>
+      {project === "lharmoni" && <p>Health outcome target confirmed at 60% (Bond, 10 Dec 2026). The live dashboard previously showed 80% — that was wrong and is not used.</p>}
+      {project === "lharmoni" && check("healthTargetConfirmed","Health outcome target confirmed by the funding team")}
+    </fieldset>
     {project === "april" ? <>
       <fieldset><legend>Senior onboarding</legend>{target("onboarding","Onboarding target (seniors)")}{text("onboardingDefinition","Qualifying onboarding definition")}{check("onboardingApproved","Onboarding definition approved")}</fieldset>
       <fieldset><legend>Risk identification</legend>{target("risk","Risk validation target (%)")}{text("riskDefinition","Confirmed staff at-risk definition")}{check("latestPredictionApproved","Latest prediction and linked latest staff review rule approved")}

@@ -28,9 +28,10 @@ test("approval requires explicit definitions and complete windows",() => {
   assert.equal(fmtPct(0),"0%");
   assert.equal(fmtPct(null),"—");
 });
-test("centre aliases are canonical and unknown registry centres fail validation", () => {
-  assert.equal(normalizeRecord("registry",{memberId:"0042",centre:"nanyang"}).row?.values.centre,"Tzu Chi SEEN @ Nanyang");
-  assert.match(normalizeRecord("registry",{memberId:"0042",centre:"Unknown centre"}).errors.join(" "),/Unknown centre/);
+test("centre aliases map to Nanyang / Bukit Batok and unknown registry centres fail validation", () => {
+  assert.equal(normalizeRecord("registry",{memberId:"0042",centre:"nanyang"}).row?.values.centre,"Nanyang");
+  assert.equal(normalizeRecord("registry",{memberId:"0042",centre:"Tzu Chi SEEN @ Bukit Batok"}).row?.values.centre,"Bukit Batok");
+  assert.match(normalizeRecord("registry",{memberId:"0042",centre:"Unknown centre"}).errors.join(" "),/must be one of Nanyang, Bukit Batok/);
 });
 test("the reported health target can change only with a funding reference", () => {
   const draft = {...defaultMethodology,effectiveDate:todaySingapore(),targets:{...defaultMethodology.targets,health:80}};

@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { uploadAttendanceExport } from "@/lib/attendance-upload";
 import { deleteImportRun, deleteRecord } from "@/lib/delete-records";
-import { getDashboard, getMethods, invalidate, isDataset, privateWorkspaceEnabled, scopeFrom, sql } from "@/lib/db";
+import { getDashboard, getMethods, invalidate, isDataset, scopeFrom, sql, staffToolsEnabled } from "@/lib/db";
 import { mapSheet, previewToken, readSheet, runImport, saveRecord } from "@/lib/imports";
 import { canonicalCentre, centreNames, datasetNames, projectDatasets, todaySingapore, type Dataset, type ImportDataset, type Project, type Row } from "@/lib/model";
 import { settingsSchema } from "@/lib/settings";
@@ -68,18 +68,19 @@ export async function GET(req: NextRequest, context: Context) {
     catch (error) { return json({ error: errorMessage(error) }, 400); }
     return json(await getDashboard(project, scope));
   }
-  if (!sql || !privateWorkspaceEnabled) return denied();
+  if (!sql || !staffToolsEnabled) return denied();
   if (action === "attendance-export") {
     if (project !== "lharmoni") return unknown();
     const page = Math.max(0, Math.min(999, Math.floor(Number(req.nextUrl.searchParams.get("page")) || 0)));
     try {
-      const [latest] = await sql<{ filename: string; importedAt: string; total: number; rows: string[][] }[]>`
+      const [latest] = await sql<{ filename: string; importedAt: string; total: number; rows: string[][]; dateFrom: string | null; dateTo: string | null }[]>`
         SELECT filename, imported_at::text AS "importedAt", jsonb_array_length(source_rows) AS total,
+          summary->>'dateFrom' AS "dateFrom", summary->>'dateTo' AS "dateTo",
           coalesce((SELECT jsonb_agg(item ORDER BY n) FROM (
             SELECT item, n FROM jsonb_array_elements(source_rows) WITH ORDINALITY AS records(item, n)
             ORDER BY n LIMIT 25 OFFSET ${page * 25}
           ) AS page_items), '[]') AS rows
-        FROM (SELECT filename, imported_at, source_rows FROM lharmoni_attendance_exports ORDER BY imported_at DESC, id DESC LIMIT 1) AS latest`;
+        FROM (SELECT filename, imported_at, summary, source_rows FROM lharmoni_attendance_exports ORDER BY imported_at DESC, id DESC LIMIT 1) AS latest`;
       return json(latest ?? null);
     } catch (error) {
       if (error && typeof error === "object" && "code" in error && error.code === "42P01") {
@@ -117,7 +118,7 @@ export async function GET(req: NextRequest, context: Context) {
 export async function POST(req: NextRequest, context: Context) {
   const { action } = await context.params;
   if (!["settings", "record", "delete-record", "delete-import", "columns", "preview", "import", "attendance-export-preview", "attendance-export"].includes(action)) return unknown();
-  if (!sql || !privateWorkspaceEnabled) return denied();
+  if (!sql || !staffToolsEnabled) return denied();
   const origin = req.headers.get("origin");
   const fetchSite = req.headers.get("sec-fetch-site");
   if (fetchSite && fetchSite !== "same-origin") return denied();
@@ -147,13 +148,17 @@ export async function POST(req: NextRequest, context: Context) {
       const form = await req.formData();
       const file = form.get("file");
       if (!(file instanceof File)) return json({ error: "Choose an attendance workbook." }, 400);
-      const result = await uploadAttendanceExport(file, workspaceActor, action === "attendance-export" ? String(form.get("token") ?? "") : undefined);
+      // The workbook has no dates: the user supplies the period it covers
+      // once per file. It labels the export; it is never per-row session data.
+      const dateRange = { from: String(form.get("dateFrom") ?? ""), to: String(form.get("dateTo") ?? "") };
+      const result = await uploadAttendanceExport(file, workspaceActor, action === "attendance-export" ? String(form.get("token") ?? "") : undefined, dateRange);
       if (action === "attendance-export" && !result.duplicate) invalidate(project);
       return json(result);
     }
     if (action === "settings") {
       const body = await req.json();
       const settings = settingsSchema.parse(body);
+      let version = 0;
       await sql.begin(async tx => {
         await tx`SELECT id FROM projects WHERE id = ${project} FOR UPDATE`;
         const [latest] = await tx<{version:number;effective_date:string}[]>`
@@ -161,9 +166,12 @@ export async function POST(req: NextRequest, context: Context) {
           ORDER BY effective_date DESC,version DESC LIMIT 1`;
         if (body.version !== (latest?.version ?? 0)) throw new Error("Methodology changed. Reload settings before saving.");
         if (latest && settings.effectiveDate < latest.effective_date) throw new Error("Use an effective date on or after the current version's effective date.");
+        version = (latest?.version ?? 0) + 1;
         await tx`INSERT INTO kpi_settings (project,version,settings,effective_date,actor)
-          SELECT ${project}, coalesce(max(version),0) + 1, ${tx.json(settings)}, ${settings.effectiveDate}, ${workspaceActor}
-          FROM kpi_settings WHERE project = ${project}`;
+          VALUES (${project},${version},${tx.json(settings)},${settings.effectiveDate},${workspaceActor})`;
+        // Definition/target approvals are funding decisions — audit-log them.
+        await tx`INSERT INTO audit_log (project,actor,action,kind,record_id,previous)
+          VALUES (${project},${workspaceActor},'settings','methodology',${"v" + version},${tx.json({ version, effectiveDate: settings.effectiveDate, approver: settings.approver, targets: settings.targets, healthTargetConfirmed: settings.healthTargetConfirmed } as Record<string, unknown>)})`;
       });
       invalidate(project);
       return json(await getMethods(project));

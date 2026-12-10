@@ -14,6 +14,11 @@ export function kpiValue(kpi: Kpi) {
   return kpi.actual !== null && kpi.actual < kpi.target && display === fmtPct(kpi.target) ? "<" + display : display;
 }
 export function kpiTarget(kpi: Kpi) { return isCount(kpi) ? fmtInt(kpi.target) + " seniors" : fmtPct(kpi.target); }
+/** Shown wherever a KPI value is displayed while its definition is unapproved:
+ *  the figure is provisional and must never be read as funding-ready. */
+export function provisionalNote(kpi: Kpi) {
+  return kpi.approval === "pending" ? "Provisional — definition pending · Not funding-ready" : null;
+}
 
 function statusTone(status: Kpi["status"]) {
   return status === "Target achieved" ? "green" : status === "Below target" ? "red" : status === "Not available" ? "grey" : "amber";
@@ -44,7 +49,7 @@ export function ExecutiveMetrics({data}: {data: Analytics}) {
   const outcomes = data.outcomes;
   const cards = [
     { title: april ? "Seniors Onboarded" : "Unique Programme Participants", icon: UsersRound, value: kpiValue(data.kpis[0]),
-      foot: detail(data.kpis[0]), target: "Target " + fmtInt(data.kpis[0].target), type: "Project cumulative", kpi: data.kpis[0] },
+      foot: detail(data.kpis[0]), target: "Target " + kpiTarget(data.kpis[0]), type: "Funding KPI", kpi: data.kpis[0] },
     { title: april ? "Risk Identification Validation Rate" : "Health Outcome Achievement", icon: BadgeCheck, value: kpiValue(data.kpis[1]),
       foot: detail(data.kpis[1]), target: "Target " + kpiTarget(data.kpis[1]), type: "Funding KPI", kpi: data.kpis[1] },
     { title: april ? "AI-Flagged Seniors" : "Outcome Study Cohort", icon: april ? Activity : UsersRound,
@@ -73,7 +78,8 @@ export function OfficialPerformance({ data }: {data: Analytics}) {
     <SectionTitle title="Official KPI Performance" subtitle="Cumulative results across the entire project">
       <span className="section-tag"><Crosshair size={13}/> Funding targets</span>
     </SectionTitle>
-    {data.healthTargetPending && <p className="notice" role="status">Funding approval blocked. The health outcome target is shown as 60% provisionally. An earlier public review reported 80%. Record the funding team’s confirmed target and reference in Settings.</p>}
+    {data.kpis.some(kpi => kpi.approval === "pending") && <p className="error" role="alert">Provisional results — one or more KPI definitions are pending. Imported data is shown, but no KPI is funding-ready until its definition is approved in Settings.</p>}
+    {data.healthTargetPending && <p className="notice" role="status">Funding approval blocked. The health outcome target is shown as 60% provisionally. Record the funding team’s confirmed target and reference in Settings.</p>}
     <div className="two-col">{data.kpis.map((kpi,i) => {
       const count = isCount(kpi);
       const progress = kpi.actual === null ? null : count ? 100*kpi.actual/kpi.target : kpi.actual;
@@ -81,8 +87,10 @@ export function OfficialPerformance({ data }: {data: Analytics}) {
         <div className="official-top"><div className="panel-title"><span className="section-icon">{i === 0 ? <UsersRound size={16}/> : <Crosshair size={16}/>}</span><h3>{kpi.label}</h3></div>
           <KpiStatus kpi={kpi}/><button className="icon-button info-button" onClick={() => setSelected(kpi)} aria-label={"Methodology for " + kpi.label}><Info size={16}/></button>
         </div>
+        {provisionalNote(kpi) && <p className="error">{provisionalNote(kpi)}</p>}
+        {kpi.targetDisputed && <p className="error">Target disputed — confirm one value in Settings.</p>}
         <div className="official-value"><strong>{kpi.actual === null ? "—" : count ? fmtPct(progress) : kpiValue(kpi)}</strong>
-          <span>{count ? fmtInt(kpi.numerator) + " of " + kpiTarget(kpi) : fmtInt(kpi.numerator) + " of " + fmtInt(kpi.denominator) + " eligible seniors"}</span></div>
+          <span>{count ? fmtInt(kpi.numerator) + " of " + fmtInt(kpi.target) + " seniors" : fmtInt(kpi.numerator) + " of " + fmtInt(kpi.denominator) + " eligible seniors"}</span></div>
         <div className="progress-wrap">
           <Progress value={progress} label={count ? "Percentage of target" : kpi.label}/>
           {!count && <span className="target-mark" style={{left:kpi.target+"%"}} title={"Target "+kpiTarget(kpi)}/>}
@@ -95,6 +103,8 @@ export function OfficialPerformance({ data }: {data: Analytics}) {
         <dt>Target</dt><dd>{kpiTarget(selected)}</dd><dt>Formula</dt><dd>{selected.formula}</dd>
         <dt>Included records</dt><dd>{selected.included}</dd><dt>Excluded records</dt><dd>{selected.excludedRule}</dd>
         <dt>Reporting scope</dt><dd>{selected.scope}</dd><dt>Approval</dt><dd>{selected.approval === "approved" ? "Approved" : "Awaiting approval"} · Methodology v{selected.version}{selected.effectiveDate && " · Effective " + fmtDay(selected.effectiveDate)}</dd>
+        <dt>Funding-ready</dt><dd>{selected.fundingReady ? "Yes — definition approved" : "No — provisional, definition pending"}</dd>
+        {selected.targetDisputed && <><dt>Target dispute</dt><dd>Target disputed — confirm one value in Settings.</dd></>}
         <dt>Limitations</dt><dd>{selected.limitations}</dd></dl></div>
     </Modal>}
   </section>;

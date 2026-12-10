@@ -17,9 +17,24 @@ export const projectInfo = {
 
 export const instruments = ["SPPB", "MMSE", "GDS"] as const;
 export type Instrument = typeof instruments[number];
+/** Instruments that feed the funding outcome calculation. GDS is
+ *  supplementary and excluded from the funding KPI; SPPB and MMSE are the
+ *  required outcome domains. Bond confirmed 10 Dec 2026: SPPB, MMSE and
+ *  GDS only — MoCA and IADL are not used anywhere in this dashboard. */
+export const outcomeInstruments = ["SPPB", "MMSE", "GDS"] as const;
 export const domains = {
   SPPB: "Physical performance", MMSE: "Cognitive functioning", GDS: "Emotional well-being",
 };
+/** Centres, per Bond 10 Dec 2026: just Nanyang and Bukit Batok. File centre
+ *  strings such as "Tzu Chi SEEN @ Nanyang" map to these at import. */
+export const centres = ["Nanyang", "Bukit Batok"] as const;
+export type Centre = typeof centres[number];
+export function mapCentre(value: string): Centre | null {
+  const text = value.toLowerCase();
+  if (text.includes("nanyang")) return "Nanyang";
+  if (text.includes("bukit batok")) return "Bukit Batok";
+  return null;
+}
 export const tiers = ["low", "moderate", "high"] as const;
 export const stages = ["baseline", "year1", "year2", "year3", "other"] as const;
 export const tools = ["Active Ageing Plans", "AI Content Generator", "APRIL Buddy"] as const;
@@ -38,7 +53,17 @@ export const projectDatasets: Record<Project, ImportDataset[]> = {
   lharmoni: ["registry", "participation", "assessment", "baseline", "followup", "study"],
 };
 export type Threshold = { improve: number; decline: number };
-export const defaultTargets = { onboarding: 1000, risk: 80, participation: 1000, health: 60 };
+/** Funding KPI targets, set through versioned Settings — never hardcoded in
+ *  the calculation layer. The code defaults below are the values confirmed
+ *  by Bond on 10 Dec 2026 (L'Harmoni health outcome target 60% — the live
+ *  dashboard showing 80% was wrong). They are defaults only until the
+ *  funding team confirms them in Settings. No funding weights are used:
+ *  the 30% / 70% weights shown on the live dashboard are ignored/removed. */
+export type Targets = { onboarding: number; risk: number; participation: number; health: number };
+export const defaultTargets: Targets = { onboarding: 1000, risk: 80, participation: 1000, health: 60 };
+/** Full centre names as they appear in source files. canonicalCentre matches
+ *  a supplied centre string to a registry name; mapCentre then shortens it
+ *  to the dashboard centre (Nanyang / Bukit Batok, per Bond 10 Dec 2026). */
 export const centreRegistry = ["Tzu Chi SEEN @ Bukit Batok", "Tzu Chi SEEN @ Nanyang"] as const;
 export function centreNames(centre: typeof centreRegistry[number]) {
   const location = centre.split(" @ ")[1].toLowerCase();
@@ -48,9 +73,13 @@ export function canonicalCentre(value: string) {
   const name = value.trim().toLowerCase();
   return centreRegistry.find(centre => centreNames(centre).includes(name));
 }
+/** The L'Harmoni health outcome target was disputed (code default 60%, live
+ *  dashboard 80%). Bond confirmed 60% on 10 Dec 2026, so the dispute is
+ *  resolved and healthTargetConfirmed defaults to true. */
 export type Methodology = {
-  targets: typeof defaultTargets; outcomeTargetReference: string;
-  version: number; effectiveDate: string; onboardingApproved: boolean; onboardingDefinition: string;
+  version: number; effectiveDate: string; approver: string;
+  targets: Targets; healthTargetConfirmed: boolean; outcomeTargetReference: string;
+  onboardingApproved: boolean; onboardingDefinition: string;
   riskApproved: boolean; riskDefinition: string; inconclusive: "pending" | "exclude" | "include";
   latestPredictionApproved: boolean;
   participationApproved: boolean; participationDefinition: string; minSessions: number | null;
@@ -60,11 +89,17 @@ export type Methodology = {
   riskDueDays: number | null; thresholds: Partial<Record<Instrument, Threshold>>;
 };
 export const defaultMethodology: Methodology = {
-  targets: defaultTargets, outcomeTargetReference: "",
-  version: 0, effectiveDate: "", onboardingApproved: false, onboardingDefinition: "",
-  riskApproved: false, riskDefinition: "", inconclusive: "pending", latestPredictionApproved: false,
-  participationApproved: false, participationDefinition: "", minSessions: null,
-  outcomeApproved: false, outcomeDefinition: "", requiredDomains: ["SPPB", "MMSE"], requireAll: true,
+  version: 0, effectiveDate: "", approver: "Bond — confirmed the L'Harmoni health outcome target (60%) on 10 Dec 2026",
+  targets: { ...defaultTargets }, healthTargetConfirmed: true, outcomeTargetReference: "",
+  onboardingApproved: false,
+  onboardingDefinition: "A senior counts when their Member ID is in the imported APRIL onboarding records and the record is marked qualifying.",
+  riskApproved: false, riskDefinition: "A senior counts when their Member ID is in the imported APRIL records; confirmed at-risk means a completed staff review of the latest AI prediction marked at-risk.", inconclusive: "pending", latestPredictionApproved: false,
+  participationApproved: false,
+  participationDefinition: "A senior counts when their Member ID is in the imported L'Harmoni participation records and the record is marked qualifying. Every programme in the supplied records counts as a L'Harmoni programme; no separate programme list or category flag is required.",
+  minSessions: null,
+  outcomeApproved: false,
+  outcomeDefinition: "Only Member IDs already imported into the dashboard are counted. A senior meets the outcome if their SPPB and/or MMSE scores improved or were maintained from baseline to year-one follow-up, per the configured thresholds. Member IDs not in the dashboard are ignored — they are not counted as missing or failed.",
+  requiredDomains: ["SPPB", "MMSE"], requireAll: true,
   success: "either", declineDisqualifies: true, followupMinDays: null, followupMaxDays: null,
   riskDueDays: null, thresholds: {},
 };
