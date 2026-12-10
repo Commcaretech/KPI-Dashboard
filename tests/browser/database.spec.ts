@@ -2,9 +2,36 @@ import { test, expect } from "@playwright/test";
 import writeWorkbook from "write-excel-file/node";
 import { readSheet } from "read-excel-file/node";
 import { readFile } from "node:fs/promises";
+import { attendanceExportColumns } from "../../lib/attendance-export";
 
 test.skip(!process.env.TEST_DATABASE,"Start the isolated PostgreSQL test server first.");
 test.setTimeout(120_000);
+
+test("L’Harmoni imports the nine-column attendance format without dates", async ({page}) => {
+  await page.goto("/");
+  await page.getByRole("button",{name:"Project L’Harmoni",exact:true}).click();
+  await page.getByRole("button",{name:"Import attendance data"}).click();
+  const rows = Array.from({length:26}, () => ["Test activity","Attended","SYN-001","Yes","F",8,66,"Yes","Test centre"]);
+  const workbook = await writeWorkbook([[...attendanceExportColumns],...rows]).toBuffer();
+  await page.getByLabel("Attendance export",{exact:true}).setInputFiles({
+    name:"member_attendances.xlsx",mimeType:"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",buffer:Buffer.from(workbook),
+  });
+  await page.getByRole("button",{name:"Preview attendance export"}).click();
+  await expect(page.getByText("26 rows · 1 unique attendees · 1 marked as meeting the AAP KPI")).toBeVisible();
+  await page.getByRole("button",{name:"Import attendance export",exact:true}).click();
+  await expect(page.getByText("Attendance export imported.",{exact:true})).toBeVisible();
+  await page.getByText("View imported attendance rows",{exact:true}).click();
+  const imported = page.locator(".attendance-import table");
+  await expect(imported.getByRole("columnheader")).toHaveCount(9);
+  await expect(imported.getByRole("row")).toHaveCount(26);
+  await page.getByRole("button",{name:"Next 25"}).click();
+  await expect(imported.getByRole("row")).toHaveCount(2);
+  await page.getByRole("button",{name:"Preview attendance export"}).click();
+  await expect(page.getByText("This attendance export has already been imported.")).toBeVisible();
+  await page.getByRole("button",{name:"Project L’Harmoni",exact:true}).click();
+  await expect(page.getByText("26 source rows · 1 unique attendees · 1 marked as meeting the AAP KPI")).toBeVisible();
+  expect(await (await page.request.get("/api/dashboard?project=lharmoni")).text()).not.toContain("SYN-001");
+});
 
 test("the private workspace supports staff operations without signing in", async ({page}) => {
   await page.goto("/");

@@ -230,6 +230,7 @@ thead th {background:var(--surface-alt)}
 .deep-scores {min-width:0}
 .deep-breakdown {padding:13px}
 .staff-page-head {margin:2px 0 14px}.staff-page-head h1 {font-size:28px;font-weight:750}
+.attendance-import {margin-bottom:14px}
 .staff-grid {display:grid;grid-template-columns:minmax(0,1.4fr) minmax(0,1fr);gap:14px;align-items:start}
 .staff-panel {display:grid;gap:13px;padding:17px}
 .staff-panel p {font-size:12px}

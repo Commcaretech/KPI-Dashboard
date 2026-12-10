@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { uploadAttendanceExport } from "@/lib/attendance-upload";
 import { getDashboard, getMethods, invalidate, isDataset, privateWorkspaceEnabled, scopeFrom, sql } from "@/lib/db";
 import { mapSheet, previewToken, readSheet, runImport, saveRecord } from "@/lib/imports";
 import { datasetNames, projectDatasets, type Dataset, type ImportDataset, type Project, type Row } from "@/lib/model";
@@ -51,7 +52,7 @@ const csvCell = (value: string | number | boolean) => {
 };
 export async function GET(req: NextRequest, context: Context) {
   const { action } = await context.params;
-  if (!["dashboard", "history", "settings", "records", "record-export"].includes(action)) return unknown();
+  if (!["dashboard", "history", "settings", "records", "record-export", "attendance-export"].includes(action)) return unknown();
   const project = projectFrom(req);
   if (!project) return json({ error: "Choose a valid project." }, 400);
   if (action === "dashboard") {
@@ -61,6 +62,25 @@ export async function GET(req: NextRequest, context: Context) {
     return json(await getDashboard(project, scope));
   }
   if (!sql || !privateWorkspaceEnabled) return denied();
+  if (action === "attendance-export") {
+    if (project !== "lharmoni") return unknown();
+    const page = Math.max(0, Math.min(999, Math.floor(Number(req.nextUrl.searchParams.get("page")) || 0)));
+    try {
+      const [latest] = await sql<{ filename: string; importedAt: string; total: number; rows: string[][] }[]>`
+        SELECT filename, imported_at::text AS "importedAt", jsonb_array_length(source_rows) AS total,
+          coalesce((SELECT jsonb_agg(item ORDER BY n) FROM (
+            SELECT item, n FROM jsonb_array_elements(source_rows) WITH ORDINALITY AS records(item, n)
+            ORDER BY n LIMIT 25 OFFSET ${page * 25}
+          ) AS page_items), '[]') AS rows
+        FROM (SELECT filename, imported_at, source_rows FROM lharmoni_attendance_exports ORDER BY imported_at DESC, id DESC LIMIT 1) AS latest`;
+      return json(latest ?? null);
+    } catch (error) {
+      if (error && typeof error === "object" && "code" in error && error.code === "42P01") {
+        return json({ error: "Run the database migration to enable L’Harmoni attendance uploads." }, 503);
+      }
+      throw error;
+    }
+  }
   if (action === "history") {
     const rows = await sql`SELECT id::text, filename, dataset, imported_at, saved, failed, duplicates
       FROM import_history WHERE project = ${project} ORDER BY imported_at DESC LIMIT 100`;
@@ -89,7 +109,7 @@ export async function GET(req: NextRequest, context: Context) {
 
 export async function POST(req: NextRequest, context: Context) {
   const { action } = await context.params;
-  if (!["settings", "record", "columns", "preview", "import"].includes(action)) return unknown();
+  if (!["settings", "record", "columns", "preview", "import", "attendance-export-preview", "attendance-export"].includes(action)) return unknown();
   if (!sql || !privateWorkspaceEnabled) return denied();
   const origin = req.headers.get("origin");
   const fetchSite = req.headers.get("sec-fetch-site");
@@ -101,6 +121,15 @@ export async function POST(req: NextRequest, context: Context) {
   const project = projectFrom(req);
   if (!project) return json({ error: "Choose a valid project." }, 400);
   try {
+    if (action === "attendance-export-preview" || action === "attendance-export") {
+      if (project !== "lharmoni") return unknown();
+      const form = await req.formData();
+      const file = form.get("file");
+      if (!(file instanceof File)) return json({ error: "Choose an attendance workbook." }, 400);
+      const result = await uploadAttendanceExport(file, workspaceActor, action === "attendance-export" ? String(form.get("token") ?? "") : undefined);
+      if (action === "attendance-export" && !result.duplicate) invalidate(project);
+      return json(result);
+    }
     if (action === "settings") {
       const body = await req.json();
       const settings = settingsSchema.parse(body);

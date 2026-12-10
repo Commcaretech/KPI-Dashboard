@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { Activity, ArrowDownToLine, CalendarDays, ChevronDown, ChevronLeft, ChevronRight, CircleHelp, ClipboardList, Database, FileSpreadsheet, HeartPulse, History, Maximize, Moon, Printer, RotateCcw, Settings2, SlidersHorizontal, Sun, X } from "lucide-react";
 import type { DashboardData } from "@/lib/db";
-import { emptyScope, fmtDay, projectInfo, projects, reportingLabel, type Project, type Scope } from "@/lib/model";
+import { emptyScope, fmtDay, fmtInt, projectInfo, projects, reportingLabel, type Project, type Scope } from "@/lib/model";
 import { Additional, DeepDive, ExecutiveMetrics, Insights, OfficialPerformance, PrimaryAnalysis, ProjectIntro } from "./overview";
 import { Modal } from "./charts";
 import { DataManagement, Records, Settings } from "./staff";
@@ -185,7 +185,18 @@ export function Workspace({initial,canManage,preview}: {initial:DashboardData;ca
             <div className="filter-meta"><span><CalendarDays size={14}/> {reportingLabel(scope)}</span><span><History size={14}/> {data.project === project && data.lastUpdate ? "Updated " + fmtDay(data.lastUpdate) : "No imports yet"}</span></div>
           </div>
           {ready ? <div className="dashboard-content" key={project}>
-            <ExecutiveMetrics data={data}/><OfficialPerformance data={data}/><PrimaryAnalysis data={data}/><Insights data={data}/><Additional data={data}/>
+            <ExecutiveMetrics data={data}/>
+            {project === "lharmoni" && (data.attendanceExport || canManage) && <section className="panel staff-panel">
+              <div className="panel-heading">
+                <div><h2>Attendance export</h2><p>{data.attendanceExport ? "Latest workbook · Imported " + fmtDay(data.attendanceExport.importedAt) : "Import the Member Attendances workbook to view its totals."}</p></div>
+                {canManage && <button className="button" onClick={() => setView("data")}><Database size={15}/> Import attendance data</button>}
+              </div>
+              {data.attendanceExport && <>
+                <p>{fmtInt(data.attendanceExport.rows)} source rows · {fmtInt(data.attendanceExport.members)} unique attendees · {fmtInt(data.attendanceExport.metAap)} marked as meeting the AAP KPI</p>
+                <p>Workbook totals cover the full export. The AAP flag is shown as supplied. The programme participation funding KPI uses qualifying, dated attendance.</p>
+              </>}
+            </section>}
+            <OfficialPerformance data={data}/><PrimaryAnalysis data={data}/><Insights data={data}/><Additional data={data}/>
           </div> : unavailable}
         </> : <div className="staff-page" key={project + view}>
           <div className="staff-page-head"><span className="eyebrow">{projectInfo[project].name}</span>

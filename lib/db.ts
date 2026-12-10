@@ -1,6 +1,7 @@
 import postgres from "postgres";
 import { unstable_cache, revalidateTag } from "next/cache";
 import { calculate } from "./analytics";
+import type { AttendanceExportSummary, SavedAttendanceExport } from "./attendance-export";
 import { defaultMethodology, isDate, todaySingapore, type Dataset, type Methodology, type Project, type Row, type Scope } from "./model";
 
 const url = process.env.DATABASE_URL;
@@ -26,8 +27,8 @@ export async function getMethods(project: Project): Promise<Methodology> {
 }
 
 async function buildDashboard(project: Project, scope: Scope, date: string) {
-  if (!sql) return { ...calculate(project, [], scope), imports: null, lastUpdate: null };
-  const [rows, methods, [imports]] = await Promise.all([
+  if (!sql) return { ...calculate(project, [], scope), imports: null, lastUpdate: null, attendanceExport: null };
+  const [rows, methods, [imports], attendanceExport] = await Promise.all([
     sql<Row[]>`
       SELECT id, member_id AS "memberId", record_date::text AS date, kind, data AS values
       FROM project_records WHERE project = ${project}
@@ -42,8 +43,20 @@ async function buildDashboard(project: Project, scope: Scope, date: string) {
           (SELECT max(created_at) FROM audit_log WHERE project = ${project} AND action IN ('create','update')),
           (SELECT max(created_at) FROM kpi_settings WHERE project = ${project}))::text AS updated
       FROM import_history WHERE project = ${project}`,
+    project === "lharmoni" ? latestAttendanceExport() : null,
   ]);
-  return { ...calculate(project, rows, scope, methods, date), imports, lastUpdate: imports?.updated ?? null };
+  return { ...calculate(project, rows, scope, methods, date), imports, lastUpdate: imports?.updated ?? null, attendanceExport };
+}
+async function latestAttendanceExport(): Promise<SavedAttendanceExport | null> {
+  if (!sql) return null;
+  try {
+    const [row] = await sql<{ summary: AttendanceExportSummary; importedAt: string }[]>`
+      SELECT summary, imported_at::text AS "importedAt" FROM lharmoni_attendance_exports ORDER BY imported_at DESC, id DESC LIMIT 1`;
+    return row ? { ...row.summary, importedAt: row.importedAt } : null;
+  } catch (error) {
+    if (error && typeof error === "object" && "code" in error && error.code === "42P01") return null;
+    throw error;
+  }
 }
 export type DashboardData = Awaited<ReturnType<typeof buildDashboard>>;
 export function getDashboard(project: Project, scope: Scope) {

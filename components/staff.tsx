@@ -3,12 +3,13 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { ArrowDownToLine, CheckCircle2, ChevronLeft, ChevronRight, FileSpreadsheet, History, Plus, Upload } from "lucide-react";
 import { api, requestJson, saveFile } from "@/lib/client-api";
+import { attendanceExportColumns, type AttendanceExportSummary } from "@/lib/attendance-export";
 import { columnGuess, columns } from "@/lib/columns";
 import type { ImportResult } from "@/lib/imports";
-import { datasetNames, defaultMethodology, fmtDay, instruments, projectDatasets, todaySingapore, type Dataset, type ImportDataset, type Methodology, type Project, type Row, type Scope } from "@/lib/model";
+import { datasetNames, defaultMethodology, fmtDay, fmtInt, instruments, projectDatasets, todaySingapore, type Dataset, type ImportDataset, type Methodology, type Project, type Row, type Scope } from "@/lib/model";
 import { Modal } from "./charts";
 
-type HistoryItem = {id:string;filename:string;dataset:ImportDataset;imported_at:string;saved:number;failed:number;duplicates:number};
+type HistoryItem = {id:string;filename:string;dataset:ImportDataset | "attendance-export";imported_at:string;saved:number;failed:number;duplicates:number};
 type Preview = { counts:ImportResult["counts"]; token:string; sample:ImportResult["rows"]; failed:{line:number;status:string;errors:string[]}[] };
 function message(error: unknown) { return error instanceof Error ? error.message : "Request failed."; }
 function useResource<T>(project: Project, action: string, initial: T, query = "", revision = 0) {
@@ -31,6 +32,83 @@ function useResource<T>(project: Project, action: string, initial: T, query = ""
 }
 
 export function DataManagement({ project, changed }: {project:Project;changed:()=>void}) {
+  const [attendanceRevision,setAttendanceRevision] = useState(0);
+  return <>
+    {project === "lharmoni" && <AttendanceExportImport changed={() => {
+      setAttendanceRevision(value => value + 1); changed();
+    }}/>}
+    <ProjectDataManagement project={project} changed={changed} attendanceRevision={attendanceRevision}/>
+  </>;
+}
+
+type AttendancePreview = AttendanceExportSummary & { token: string; sample: string[][]; duplicate: boolean };
+type AttendancePage = { filename: string; importedAt: string; total: number; rows: string[][] };
+
+function AttendanceTable({ rows }: { rows: string[][] }) {
+  return <div className="table-wrap"><table><thead><tr>{attendanceExportColumns.map(column => <th key={column}>{column}</th>)}</tr></thead>
+    <tbody>{rows.map((row, i) => <tr key={i}>{row.map((value, j) => <td key={j}>{value || "—"}</td>)}</tr>)}</tbody>
+  </table></div>;
+}
+
+function AttendanceExportImport({ changed }: { changed: () => void }) {
+  const [file,setFile] = useState<File | null>(null);
+  const [preview,setPreview] = useState<AttendancePreview | null>(null);
+  const [busy,setBusy] = useState(false);
+  const [status,setStatus] = useState("");
+  const [error,setError] = useState("");
+  const [page,setPage] = useState(0);
+  const [revision,reload] = useState(0);
+  const saved = useResource<AttendancePage | null>("lharmoni","attendance-export",null,"page=" + page,revision);
+  async function upload(confirm: boolean) {
+    if (!file) return;
+    setBusy(true); setError(""); setStatus("");
+    const body = new FormData();
+    body.set("file",file);
+    try {
+      if (confirm && preview) {
+        body.set("token",preview.token);
+        const result = await api<{ duplicate: boolean }>("attendance-export","lharmoni",{method:"POST",body});
+        setStatus(result.duplicate ? "This attendance export has already been imported." : "Attendance export imported.");
+        setPreview(null); setPage(0); reload(value => value + 1); changed();
+      } else {
+        setPreview(await api<AttendancePreview>("attendance-export-preview","lharmoni",{method:"POST",body}));
+      }
+    } catch (error) { setError(message(error)); } finally { setBusy(false); }
+  }
+  return <section className="panel staff-panel attendance-import">
+    <div className="panel-title"><span className="section-icon"><Upload size={17}/></span><div>
+      <h2>Import L’Harmoni attendance export</h2>
+      <p>Upload the Member Attendances workbook. All nine columns are retained, including the AAP count, AAP KPI flag and AAC centre.</p>
+    </div></div>
+    <div className="button-row">
+      <label>Attendance export<input type="file" accept=".xlsx,.csv" disabled={busy} onChange={event => {
+        setFile(event.target.files?.[0] ?? null); setPreview(null); setStatus(""); setError("");
+      }}/></label>
+      <button className="button" disabled={!file || busy} onClick={() => void upload(false)}>Preview attendance export</button>
+    </div>
+    {preview && <>
+      <p>{fmtInt(preview.rows)} rows · {fmtInt(preview.members)} unique attendees · {fmtInt(preview.metAap)} marked as meeting the AAP KPI</p>
+      {(preview.conflictingAap > 0 || preview.missingMemberIds > 0) && <p>{fmtInt(preview.conflictingAap)} members with conflicting AAP flags · {fmtInt(preview.missingMemberIds)} rows missing Member ID</p>}
+      <AttendanceTable rows={preview.sample}/>
+      {preview.duplicate ? <p>This attendance export has already been imported.</p> :
+        <div><button className="button primary" disabled={busy} onClick={() => void upload(true)}>Import attendance export</button></div>}
+    </>}
+    {status && <p role="status">{status}</p>}
+    {(error || saved.error) && <p className="error" role="alert">{error || saved.error}</p>}
+    {saved.data && <details className="detail-section"><summary>View imported attendance rows</summary>
+      <div className="detail-content">
+        <p>{saved.data.filename} · Imported {fmtDay(saved.data.importedAt)} · {fmtInt(saved.data.total)} rows</p>
+        <AttendanceTable rows={saved.data.rows}/>
+        <div className="button-row">
+          <button className="button" onClick={() => setPage(page - 1)} disabled={page === 0 || saved.loading}>Previous 25</button>
+          <button className="button" onClick={() => setPage(page + 1)} disabled={(page + 1) * 25 >= saved.data.total || saved.loading}>Next 25</button>
+        </div>
+      </div>
+    </details>}
+  </section>;
+}
+
+function ProjectDataManagement({ project, changed, attendanceRevision }: {project:Project;changed:()=>void;attendanceRevision:number}) {
   const [dataset,setDataset] = useState<ImportDataset>("registry");
   const [file,setFile] = useState<File|null>(null);
   const [headers,setHeaders] = useState<string[]>([]);
@@ -40,7 +118,7 @@ export function DataManagement({ project, changed }: {project:Project;changed:()
   const [busy,setBusy] = useState(false);
   const [error,setError] = useState("");
   const [revision,refresh] = useState(0);
-  const { data:history, error:historyError } = useResource<HistoryItem[]>(project,"history",[],"",revision);
+  const { data:history, error:historyError } = useResource<HistoryItem[]>(project,"history",[],"",revision + attendanceRevision);
   const fields = columns[dataset];
 
   function reset() {setHeaders([]);setMapping({});setPreview(null);setConfirmed(false);setError("");}
@@ -130,7 +208,7 @@ export function DataManagement({ project, changed }: {project:Project;changed:()
     <section className="panel staff-panel"><div className="panel-title"><span className="section-icon"><History size={17}/></span><div><h2>Import history</h2><p>Latest 100 runs for this project.</p></div></div>
       {historyError && <p className="error" role="alert">{historyError}</p>}
       {history.length ? <div className="table-wrap"><table><thead><tr><th>File and dataset</th><th>Results</th></tr></thead><tbody>
-        {history.map(item => <tr key={item.id}><td><strong>{item.filename}</strong><br/>{datasetNames[item.dataset]} · {fmtDay(item.imported_at)}</td>
+        {history.map(item => <tr key={item.id}><td><strong>{item.filename}</strong><br/>{item.dataset === "attendance-export" ? "L’Harmoni attendance export" : datasetNames[item.dataset]} · {fmtDay(item.imported_at)}</td>
           <td>{item.saved} saved · {item.failed} failed · {item.duplicates} duplicates</td></tr>)}
       </tbody></table></div> : <p>No import history.</p>}
     </section>

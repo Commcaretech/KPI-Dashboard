@@ -6,7 +6,7 @@ import { columns, naturalKey, normalizeRecord } from "./columns";
 import { sql } from "./db";
 import { todaySingapore, type ImportDataset, type Project, type Row } from "./model";
 
-const maxRows = 10_000;
+const defaultMaxRows = 10_000;
 export type Sheet = { headers: string[]; rows: string[][] };
 
 function checkWorkbookSize(bytes: Buffer) {
@@ -25,7 +25,7 @@ function checkWorkbookSize(bytes: Buffer) {
   }
   if (position > end) throw new Error(invalid);
 }
-export async function readSheet(file: File): Promise<Sheet> {
+export async function readSheet(file: File, maxRows = defaultMaxRows): Promise<Sheet> {
   if (file.size > 3_000_000) throw new Error("Use a file under 3 MB.");
   let data: string[][];
   if (/\.csv$/i.test(file.name)) {
@@ -39,7 +39,7 @@ export async function readSheet(file: File): Promise<Sheet> {
       data = sheet.map(row => row.map(cell => cell instanceof Date ? cell.toISOString().slice(0,10) : String(cell ?? "")));
     } catch { throw new Error("The Excel workbook could not be read."); }
   } else throw new Error("Choose an .xlsx or .csv file.");
-  if (!data.length || data.length > maxRows + 1 || data.some(row => row.length > 80)) throw new Error("Use a header row, up to 10,000 data rows and at most 80 columns.");
+  if (!data.length || data.length > maxRows + 1 || data.some(row => row.length > 80)) throw new Error("Use a header row, up to " + maxRows.toLocaleString("en-SG") + " data rows and at most 80 columns.");
   const headers = data[0].map(item => item.trim());
   const nonEmpty = headers.filter(Boolean);
   if (!nonEmpty.length || new Set(nonEmpty).size !== nonEmpty.length) throw new Error("Column headings must be unique and include at least one name.");

@@ -8,8 +8,10 @@ const db = postgres(url,{max:1,prepare:false});
 try {
   const [schema] = await db`SELECT count(*)::int AS tables FROM pg_tables WHERE schemaname = 'public'`;
   if (schema.tables) throw new Error("The test database must have an empty public schema.");
-  const migration = await readFile(new URL("../db/001_initial.sql",import.meta.url),"utf8");
-  await db.begin(tx => tx.unsafe(migration));
+  for (const filename of ["001_initial.sql", "002_lharmoni_attendance.sql"]) {
+    const migration = await readFile(new URL("../db/" + filename,import.meta.url),"utf8");
+    await db.begin(tx => tx.unsafe(migration));
+  }
 } finally { await db.end(); }
 
 const port = process.env.AAC_TEST_PORT || "3101";
