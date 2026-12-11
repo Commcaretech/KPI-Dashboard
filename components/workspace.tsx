@@ -34,6 +34,19 @@ export function Workspace({initial,canManage,preview}: {initial:DashboardData;ca
   const [both,setBoth] = useState(false);
   const [exportBusy,setExportBusy] = useState(false);
   const [exportError,setExportError] = useState("");
+  const [backfillBusy,setBackfillBusy] = useState(false);
+  const [backfillNote,setBackfillNote] = useState("");
+  async function backfillCentres() {
+    setBackfillBusy(true); setBackfillNote("");
+    try {
+      const result = await api<{ exports: number; updated: number; centres: { centre: string; entries: number; members: number }[] }>("backfill-attendance-centres", "lharmoni", { method: "POST" });
+      setBackfillNote(result.updated
+        ? `Centre breakdown fixed on ${result.updated} export${result.updated === 1 ? "" : "s"}: ${result.centres.map(c => `${c.centre}: ${fmtInt(c.entries)} entries · ${fmtInt(c.members)} attendees`).join(" · ")}. The centre filter still needs a registry import — see Data Management.`
+        : "Centre breakdown is already up to date. The centre filter still needs a registry import — see Data Management.");
+      invalidateData();
+    } catch (error) { setBackfillNote(error instanceof Error ? error.message : "The centre breakdown could not be fixed."); }
+    setBackfillBusy(false);
+  }
   const [printData,setPrintData] = useState<DashboardData[]|null>(null);
   const [menu,setMenu] = useState(false);
   const toolPanel = useRef<HTMLElement>(null);
@@ -221,7 +234,9 @@ export function Workspace({initial,canManage,preview}: {initial:DashboardData;ca
             </div>
             {data.attendanceExport && <>
               <p>{fmtInt(data.attendanceExport.rows)} source rows · {fmtInt(data.attendanceExport.members)} unique attendees · {fmtInt(data.attendanceExport.metAap)} marked as meeting the AAP KPI</p>
-              {data.attendanceExport.centres?.length ? <p>{data.attendanceExport.centres.map(c => `${c.centre}: ${fmtInt(c.entries)} entries · ${fmtInt(c.members)} attendees`).join(" · ")}</p> : null}
+              {data.attendanceExport.centres?.length ? <p>{data.attendanceExport.centres.map(c => `${c.centre}: ${fmtInt(c.entries)} entries · ${fmtInt(c.members)} attendees`).join(" · ")}</p> :
+                <p>Exports imported before 10 Dec 2026 have no centre breakdown — the centre was stored per row but never summarised. Use “Fix centre breakdown” to recompute it from the stored rows; no re-upload needed. The centre filter needs a registry import as well.</p>}
+              {canManage && <p><button className="button" disabled={backfillBusy} onClick={() => void backfillCentres()}>Fix centre breakdown</button> {backfillNote && <span role="status">{backfillNote}</span>}</p>}
               <p>Attendance totals only. Workbook totals cover the full export and the AAP flag is shown as supplied. The programme participation funding KPI uses qualifying, dated participation records — this export has no per-row dates, so its date range is a label for the whole file, not session dates.</p>
             </>}
           </section>}

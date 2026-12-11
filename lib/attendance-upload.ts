@@ -1,7 +1,51 @@
 import { createHash } from "node:crypto";
-import { prepareAttendanceExport } from "./attendance-export";
+import { centresFromRows, prepareAttendanceExport } from "./attendance-export";
 import { sql } from "./db";
 import { readSheet } from "./imports";
+
+/** Fix the centre breakdown on attendance exports imported before the
+ *  centre mapping landed (PR #1, 10 Dec 2026). Exports imported under the
+ *  old code stored no `centres` in their summary, so the dashboard showed
+ *  no centre breakdown even though every source row carries its centre in
+ *  column 8. This recomputes `centres` from the stored source rows — no
+ *  re-upload, no invented values, and the import history is untouched.
+ *  A member attending at both centres counts in both centres' totals.
+ *  It does NOT populate the registry or the centre filter: those read
+ *  `seniors` rows, which only a registry import (or manual entry) creates.
+ *  Returns how many exports were examined and how many were corrected. */
+export async function backfillAttendanceExportCentres(actor: string) {
+  if (!sql) throw new Error("Database unavailable.");
+  try {
+    const rows = await sql<{ id: string; summary: Record<string, unknown>; source_rows: string[][] }[]>`
+      SELECT id, summary, source_rows FROM lharmoni_attendance_exports`;
+    let updated = 0;
+    const centres: { centre: string; entries: number; members: number }[] = [];
+    await sql.begin(async tx => {
+      for (const row of rows) {
+        const computed = centresFromRows(row.source_rows ?? []);
+        const existing = (row.summary?.centres ?? null) as { centre: string; entries: number; members: number }[] | null;
+        if (existing && JSON.stringify(existing) === JSON.stringify(computed)) continue;
+        await tx`UPDATE lharmoni_attendance_exports
+          SET summary = ${tx.json({ ...row.summary, centres: computed })}
+          WHERE id = ${row.id}`;
+        updated++;
+        for (const entry of computed) {
+          const found = centres.find(c => c.centre === entry.centre);
+          if (found) { found.entries += entry.entries; found.members += entry.members; }
+          else centres.push({ ...entry });
+        }
+      }
+      if (updated) await tx`INSERT INTO audit_log (project,actor,action,kind,record_id,previous)
+        VALUES ('lharmoni',${actor},'backfill','attendance-export','centres',${tx.json({ updated })})`;
+    });
+    return { exports: rows.length, updated, centres: centres.sort((a, b) => a.centre.localeCompare(b.centre)) };
+  } catch (error) {
+    if (error && typeof error === "object" && "code" in error && error.code === "42P01") {
+      throw new Error("Run the database migration to enable L’Harmoni attendance uploads.");
+    }
+    throw error;
+  }
+}
 
 export async function uploadAttendanceExport(file: File, actor: string, token: string | undefined, dateRange?: { from?: string; to?: string }) {
   if (!sql) throw new Error("Database unavailable.");
